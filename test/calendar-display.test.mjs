@@ -103,7 +103,7 @@ test('event editor allows calendar moves and copies read-only Google events into
  const fields=['title','start','end','all_day','is_todo','reminder_enabled','reminder_minutes','color','category','notes','calendar_id'].map(name=>({name,tagName:name==='calendar_id'?'SELECT':'INPUT',value:'',disabled:false,checked:false,focus(){}}));
  for(const field of [...fields])fields[field.name]=field;
  const error={textContent:''},submit={hidden:false},form={elements:fields,reset(){},querySelector:s=>s==='[type=submit]'?submit:error};
- const dialog={style:{},showModal(){},scrollTop:0};
+ const dialog={style:{},showModal(){},scrollTop:100};
  const controls={'#event-form':form,'#event-dialog':dialog,'#event-calendar-select':fields.calendar_id,'#event-calendar-select-label':{},'#event-sync-status':{},'#copy-event':{},'#event-repeat-options':{},'#event-heading':{},'#delete-event':{},'#event-assignee-label':{},'#event-assignee-retry':{}};
  const google={id:'google',name:'Google',role:'owner',read_only:true};
  const regular={id:'regular',name:'기본',role:'editor',read_only:false};
@@ -115,10 +115,11 @@ test('event editor allows calendar moves and copies read-only Google events into
  assert.equal(fields.calendar_id.value,'apple');assert.equal(fields.calendar_id.disabled,false);assert.equal(submit.hidden,false);
  context.openEvent({...event,calendar_id:'google'});
  assert.equal(fields.title.disabled,true);assert.equal(submit.hidden,true);assert.equal(controls['#copy-event'].hidden,false);
- context.openEvent({...event,calendar_id:'google'},null,null,null,true);
+ context.openEvent({...event,calendar_id:'google'},null,null,true);
  assert.equal(fields.calendar_id.value,'regular');assert.equal(fields.title.disabled,false);assert.equal(fields.notes.value,'보존 메모');assert.equal(context.editing,null);
  context.openEvent(null);
  assert.equal(fields.calendar_id.value,'regular');
+ assert.equal(dialog.scrollTop,0);
 });
 
 test('today date badges preserve high-contrast white text and harmonize with Saturday blue series',()=>{
@@ -142,8 +143,7 @@ test('today date badges preserve high-contrast white text and harmonize with Sat
 
 test('monthly notes section and orange indicator dot on calendar header',()=>{
  const styleCss=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
- assert.match(source,/id="month-note-section"/);
- assert.match(source,/id="month-note-input"/);
+ assert.match(source,/openWikiPage\(curMonthKey\)/);
  assert.match(source,/monthNoteMarker/);
 
  const markerFunc=source.slice(source.indexOf('function monthNoteMarker('),source.indexOf('async function loadMonthNotes('));
@@ -168,23 +168,11 @@ test('monthly notes section and orange indicator dot on calendar header',()=>{
  assert.match(styleCss,/#month-title\{[^}]*cursor:\s*pointer/);
 });
 
-test('month notes sit in the right panel next to date notes; general notes removed',()=>{
- const styleCss=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
- assert.match(source,/id="month-note-section"/);
- assert.doesNotMatch(source,/id="sidebar-notes"/);
- assert.doesNotMatch(source,/id="general-note-section"/);
- assert.doesNotMatch(source,/id="general-note-input"/);
- assert.doesNotMatch(source,/async function loadGeneralNotes\(/);
- assert.doesNotMatch(source,/async function saveGeneralNote\(/);
-
- // Month note follows the date note inside the right panel (one place for notes)
- const rightPanelIdx=source.indexOf('id="details-panel"');
- const dateNoteIdx=source.indexOf('id="date-note-section"');
- const monthNoteIdx=source.indexOf('id="month-note-section"');
- assert.ok(rightPanelIdx > 0 && dateNoteIdx > rightPanelIdx && monthNoteIdx > dateNoteIdx);
-
- assert.doesNotMatch(styleCss,/\.general-note-badge\{/);
- assert.doesNotMatch(styleCss,/#general-note-input/);
+test('Wiki sits below Task Board and replaces both panel note editors',()=>{
+ assert.ok(source.indexOf('data-workspace-mode="wiki"') > source.indexOf('data-workspace-mode="board"'));
+ assert.match(source,/id="wiki-view"/);
+ assert.match(source,/openWikiPage\(selected\)/);
+ assert.doesNotMatch(source,/id="(?:month|date|general)-note-input"/);
 });
 
 test('overlapping multi-day events maintain consistent horizontal slot alignment across days in month view',()=>{

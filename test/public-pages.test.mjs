@@ -26,8 +26,11 @@ test('home has indexable content and environment-specific canonical metadata', (
  assert.match(res.body, /rel="canonical" href="https:\/\/calendar.example\/"/);
  assert.match(res.body, /property="og:image" content="https:\/\/calendar.example\/og-image.png"/);
  assert.doesNotMatch(res.body, /서비스 불러오는 중/);
- assert.match(res.body, /공유 캘린더/);
- assert.match(res.body, /내 캘린더/);
+ assert.match(res.body, /<html lang="en"/);
+ assert.match(res.body, /Shared Calendar/);
+ assert.match(request('/ko/').body, /공유 캘린더/);
+ assert.match(request('/ja/').body, /共有カレンダー/);
+ assert.match(request('/app.ja.js').body, /カレンダーを削除しました/);
  assert.doesNotMatch(res.body, /__(SITE_URL|ROBOTS)__/);
  const jsonld = JSON.parse(res.body.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]);
  assert.equal(jsonld['@graph'][0].url, 'https://calendar.example/');
@@ -41,7 +44,7 @@ test('calendar and invitation pages are excluded from indexing', () => {
  }
  const sitemap = request('/sitemap.xml');
  assert.match(sitemap.body, /<loc>https:\/\/calendar.example\/<\/loc>/);
- assert.equal((sitemap.body.match(/<url>/g) || []).length, 3);
+ assert.equal((sitemap.body.match(/<url>/g) || []).length, 4);
  assert.match(request('/robots.txt').body, /Allow: \/\$\n/);
  assert.match(request('/robots.txt').body, /Disallow: \/\n/);
 });
@@ -139,7 +142,7 @@ test('guest page skips the calendar skeleton; session cookie keeps it', () => {
   return res;
  };
  const guest = serve(null);
- assert.match(guest.body, /<html lang="ko" data-boot="guest">/);
+ assert.match(guest.body, /<html lang="en" data-boot="guest">/);
  assert.match(guest.body, /<div class="boot-splash" aria-hidden="true">/);
  assert.equal(guest.headers.Vary, 'Cookie');
  assert.match(serve('session=').body, /data-boot="guest"/);

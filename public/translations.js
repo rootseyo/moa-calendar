@@ -1,3 +1,4 @@
+import { japanese } from './japanese.js?v=20261128-wiki-v1';
 export const assigneeCopy = {
  ko: {
   assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
@@ -898,11 +899,18 @@ const sourceOnly=[
  ['함께하는 10월 ⛅ 19°','October together ⛅ 19°'],
  ["'로그인'","'Sign in'"], ['<span>캘린더</span></button>','<span>Calendar</span></button>'], ['<small>민수 · 12.06</small>','<small>Minsu · 12.06</small>'], ['<small>지영 · 11.30</small>','<small>Jiyoung · 11.30</small>'], ['<em>읽음</em>','<em>Read</em>'], ['<strong>지영</strong>','<strong>Jiyoung</strong>'], ['float-dm-avatar">지<','float-dm-avatar">J<'],
 ];
-const entries=Object.entries(english).filter(([key])=>key.length>1).sort((a,b)=>b[0].length-a[0].length);
+const entriesFor=dictionary=>Object.entries(dictionary).filter(([key])=>key.length>1).sort((a,b)=>b[0].length-a[0].length);
 // Compile static UI source only. User data is inserted later by the application.
-export function translateSource(source){
- for(const [ko,en] of entries)source=source.replaceAll(ko,en);
- for(const [ko,en] of sourceOnly)source=source.replaceAll(ko,en);
+const catalogs = {en:english, ja:japanese};
+const entries = {en:entriesFor(english), ja:entriesFor(japanese)};
+const japaneseSourceOnly = [
+ ['<label>제목<input','<label>タイトル<input'], ['<label>캘린더<select','<label>カレンダー<select'],
+ ["'나'","'自分'"], [">나<",">自分<"], [">주<",">週<"], [">개<",">件<"],
+ ['}개','}件'], ['}회','}回'], ['}시','}時'], ['}분','}分'], ["'회'","'回'"]
+];
+export function translateSource(source, language='en'){
+ for(const [key,value] of entries[language] || [])source=source.replaceAll(key,value);
+ for(const [key,value] of language==='ja'?japaneseSourceOnly:language==='en'?sourceOnly:[])source=source.replaceAll(key,value);
  return source;
 }
-export function translateError(message){return english[message]||message;}
+export function translateError(message, language='en'){return catalogs[language]?.[message]||message;}

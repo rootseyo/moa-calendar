@@ -128,6 +128,7 @@ export function createBoardAndInboxController({
   isSandboxMode,
   getMe,
   exitSandboxToLogin,
+  onWikiOpen = () => {},
   openTaskLink = () => {},
 }) {
   let workspaceMode = 'calendar'; // 'calendar' | 'board'
@@ -201,7 +202,7 @@ export function createBoardAndInboxController({
   }
 
   async function setWorkspaceMode(mode) {
-    workspaceMode = mode === 'board' ? 'board' : 'calendar';
+    workspaceMode = ['board', 'wiki'].includes(mode) ? mode : 'calendar';
     syncWorkspaceModeUI();
     if (workspaceMode === 'board') {
       await loadTaskBoard();
@@ -213,7 +214,7 @@ export function createBoardAndInboxController({
     const root = $('#workspace-root');
     if (root) root.dataset.workspaceMode = workspaceMode;
 
-    document.querySelectorAll('[data-workspace-mode]').forEach(btn => {
+    document.querySelectorAll('button[data-workspace-mode]').forEach(btn => {
       const active = btn.dataset.workspaceMode === workspaceMode;
       btn.classList.toggle('active', active);
       btn.classList.toggle('nav-active', btn.classList.contains('sidebar-space-btn') && active);
@@ -228,11 +229,15 @@ export function createBoardAndInboxController({
     const calFooter = $('.calendar-footer');
 
     if (boardSection) boardSection.hidden = !isBoard;
-    if (calEl) calEl.hidden = isBoard;
-    if (quickForm) quickForm.hidden = isBoard;
-    if (calToolbar) calToolbar.hidden = isBoard;
-    if (calMeta) calMeta.hidden = isBoard;
-    if (calFooter) calFooter.hidden = isBoard;
+    const isWiki = workspaceMode === 'wiki';
+    const wikiSection = $('#wiki-view');
+    if (wikiSection) wikiSection.hidden = !isWiki;
+    if (isWiki) onWikiOpen();
+    if (calEl) calEl.hidden = isBoard || isWiki;
+    if (quickForm) quickForm.hidden = isBoard || isWiki;
+    if (calToolbar) calToolbar.hidden = isBoard || isWiki;
+    if (calMeta) calMeta.hidden = isBoard || isWiki;
+    if (calFooter) calFooter.hidden = isBoard || isWiki;
   }
 
   // ==========================================
@@ -1274,7 +1279,7 @@ export function createBoardAndInboxController({
   function formatMsgTime(iso) {
     if (!iso) return '';
     const d = new Date(iso);
-    const loc = getLocale() === 'en' ? 'en-US' : 'ko-KR';
+    const loc = getLocale();
     return d.toLocaleString(loc, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 

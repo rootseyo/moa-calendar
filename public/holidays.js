@@ -806,21 +806,12 @@ export function getActiveRegion() {
 }
 
 export function getActiveLocale() {
-  try {
-    if (document.documentElement.lang === 'en') return 'en';
-  } catch {}
-  try {
-    const saved = localStorage.getItem('moa_language');
-    if (saved === 'en' || saved === 'ko') return saved;
-  } catch {}
-  try {
-    const nav = (navigator.languages?.[0] || navigator.language || '').toLowerCase();
-    if (nav.startsWith('ko')) return 'ko';
-  } catch {}
-  return 'ko';
+  const lang = globalThis.document?.documentElement.lang;
+  return ['en', 'ko', 'ja'].includes(lang) ? lang : 'en';
 }
 
 export function getRegionName(regionCode, lang = getActiveLocale()) {
+  if (lang === 'ja') return ({KR:'韓国', US:'米国', JP:'日本', GB:'英国', none:'祝日なし'})[regionCode] || regionCode;
   const isEn = lang === 'en';
   const found = HOLIDAY_REGIONS.find(r => r.code === regionCode);
   if (found) return isEn ? found.nameEn : found.nameKo;
@@ -847,6 +838,7 @@ export function getHoliday(dateKey, targetRegion = getActiveRegion(), targetLoca
   if (targetRegion === 'JP') {
     const jaName = JP_HOLIDAYS[dateKey];
     if (!jaName) return null;
+    if (targetLocale === 'ja') return jaName;
     return isEn ? (JP_HOLIDAYS_EN[jaName] || jaName) : (JP_HOLIDAYS_KO[jaName] || jaName);
   }
 

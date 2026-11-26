@@ -1,6 +1,6 @@
 // Moa Calendar Service Worker: Web Push Notifications + Offline Read PWA Cache
 
-const STATIC_CACHE = 'moa-static-v16';
+const STATIC_CACHE = 'moa-static-v17';
 const API_CACHE = 'moa-api-v1';
 const PRECACHE_URLS = [
   '/',
@@ -33,6 +33,7 @@ function isCacheableStaticPath(pathname) {
     pathname === '/' ||
     pathname === '/en/' ||
     pathname === '/ko/' ||
+    pathname === '/ja/' ||
     pathname === '/manifest.webmanifest' ||
     pathname.startsWith('/icons/') ||
     /\.(?:css|js|svg|png|ico)$/i.test(pathname)
@@ -72,7 +73,7 @@ self.addEventListener('fetch', event => {
   }
 
   // 2. App pages (HTML differs by login state): Network-First, cache only as offline fallback
-  if (req.mode === 'navigate' && ['/', '/en/', '/ko/'].includes(url.pathname)) {
+  if (req.mode === 'navigate' && ['/', '/en/', '/ko/', '/ja/'].includes(url.pathname)) {
     event.respondWith(
       fetch(req)
         .then(res => {
