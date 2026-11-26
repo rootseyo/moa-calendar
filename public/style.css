@@ -2267,3 +2267,17 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .wiki-task-list li{border-bottom:1px solid var(--border)}
 .wiki-task-list button{display:grid;gap:5px;width:100%;text-align:start;padding:12px 6px;overflow-wrap:anywhere}
 @media(max-width:600px){.mobile-bottom-nav{grid-template-columns:repeat(6,minmax(0,1fr))}}
+
+.wiki-compose{border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--surface)}
+.wiki-compose-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+.wiki-compose-heading h3,.wiki-posts h3{margin:0 0 12px}
+.wiki-permalink{flex-shrink:0;font-size:.85rem;color:var(--green)}
+.wiki-title-label{display:block;margin:10px 0}
+.wiki-title-label .wiki-title{display:block;width:100%;margin-top:5px}
+.wiki-posts{margin-top:28px}
+.wiki-post-list{list-style:none;padding:0;margin:12px 0}
+.wiki-post-list li{border-top:1px solid var(--border)}
+.wiki-post-list li.muted{padding:12px 8px}
+.wiki-post-list a{display:flex;justify-content:space-between;gap:12px;padding:12px 8px;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+.wiki-post-list a:is(:hover,[aria-current=page]){background:var(--surface-subtle);color:var(--green)}
+.wiki-post-list time{flex-shrink:0;font-size:.85rem;color:var(--muted);font-variant-numeric:tabular-nums}

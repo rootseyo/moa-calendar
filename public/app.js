@@ -1,12 +1,12 @@
-import { createWiki } from './wiki.js?v=20261128-wiki-inline-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261128-wiki-inline-v1';
+import { createWiki } from './wiki.js?v=20261128-wiki-posts-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261128-wiki-posts-v1';
 import { english, assigneeCopy } from './translations.js?v=20261207-assignee-lanes';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261128-wiki-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261128-wiki-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261128-wiki-posts-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261124-phase2-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261128-wiki-v1';
 const $ = s=>document.querySelector(s);
@@ -21,7 +21,7 @@ let sandboxMode=false, sandboxStore=null;
 const boardInbox=typeof createBoardAndInboxController==='function'?createBoardAndInboxController({
  api:(p,m,b)=>api(p,m,b),
  toast:(msg,opts)=>toast(msg,opts),
- onWikiOpen:()=>renderWiki(),
+ onWikiOpen:()=>{renderWiki();loadWikiPosts().catch(e=>toast(e.message));},
  getLocale:()=>locale,
  tr:msg=>tr(msg),
  getCurrentCalendar:()=>current,
@@ -79,7 +79,7 @@ let activeColorPickerCalId=null;
 const calendarStreams=new Map();
 const calendarColorNames={sage:'초록색',blue:'파란색',peach:'살구색',lavender:'보라색',coral:'빨간색',rose:'분홍색',yellow:'노란색',teal:'민트색',orange:'주황색',cyan:'하늘색',indigo:'남색',slate:'회색'};
 const dateNotes=new Map(), monthNotes=new Map();
-let wiki;
+let wiki, wikiPostsState;
 let notesRequest=0, monthNotesRequest=0;
 let weatherForecast={};
 let weatherLocation=getSavedWeatherLocation();
@@ -95,7 +95,7 @@ try{const cachedCals=JSON.parse(localStorage.getItem('moa_cached_calendars'));if
 loadUserCalendarPreferences();
 if(calendars.length){
  const pathSlug=location.pathname.replace(/^\/+/,'').split('/')[0];
- if(pathSlug&&!['invite','en','ko'].includes(pathSlug)){const match=calendars.find(c=>c.slug===pathSlug||c.id===pathSlug);if(match)current=match;}
+ if(pathSlug&&!['invite','en','ko','ja'].includes(pathSlug)){const match=calendars.find(c=>c.slug===pathSlug||c.id===pathSlug);if(match)current=match;}
  if(!current)current=calendars.find(c=>c.id===sessionStorage.getItem('calendar'))||calendars[0];
  initSelectedCalendars();
 }
@@ -151,6 +151,7 @@ function enterSandboxMode(source='login'){
  renderCalendar();
  loadWeatherForecast();
  selectCalendar(demoCal.id,false);
+ restoreCalendarView();
  boardInbox.refreshUnreadCount();
 }
 
@@ -376,14 +377,18 @@ async function boot(){
    history.replaceState({},'',location.pathname);
   }
   const pathSlug=location.pathname.replace(/^\/+/,'').split('/')[0];
-  if(pathSlug&&!['invite','en','ko'].includes(pathSlug)){const match=calendars.find(c=>c.slug===pathSlug||c.id===pathSlug);if(match)current=match;}
-  if(!current)current=calendars.find(c=>c.id===sessionStorage.getItem('calendar'))||calendars[0];
+  current=calendars.find(c=>c.slug===pathSlug||c.id===pathSlug) || calendars.find(c=>c.id===sessionStorage.getItem('calendar')) || calendars[0];
   initSelectedCalendars();
   renderShell();
   renderCalendar();
   loadWeatherForecast();
   boardInbox.refreshUnreadCount();
-  if(current)selectCalendar(current.slug||current.id,false);
+  if(current){
+   selectCalendar(current.slug||current.id,false);
+   if(pathSlug===current.slug || pathSlug===current.id)restoreCalendarView();
+   else if(urlParams.get('view')==='wiki')toast(tr('접근할 수 없는 캘린더예요.'));
+   else if(location.pathname==='/' && !location.search)updateCalendarAddress('calendar','',true);
+  }
   handleWidgetUrlParams();handleTaskLinkParams();
   if(isSettingsRoute())restoreSettingsRoute();
   if(migratedCount>0)toast(tr('체험 중 만든 일정을 내 캘린더로 옮겼어요!'));
@@ -796,10 +801,13 @@ function restoreSettingsRoute(){
 
 async function returnToCalendar(){
  closeSettingsPage();
- const path=current?'/'+(current.slug||current.id):'/';
- if(location.pathname!==path)history.pushState({},'',path);
- if(current)await selectCalendar(current.slug||current.id,false);
- else{renderShell();renderCalendar();}
+ if(current){
+  setCalendarWorkspace('calendar');
+  await selectCalendar(current.id,false);
+ }else{
+  if(location.pathname!=='/')history.pushState({},'','/');
+  renderShell();renderCalendar();
+ }
  $(mobileCalendar.matches?'#mobile-more-trigger':'#sidebar-settings-trigger')?.focus({preventScroll:true});
 }
 
@@ -958,7 +966,7 @@ function renderShell(){
   if(sandboxMode){toast(tr('공유 기능과 설정은 로그인 후 바로 사용할 수 있어요!'));return;}
   $('#invite-result').hidden=true;
   $('#share-dialog .form-error').textContent='';
-  if($('#calendar-url'))$('#calendar-url').value=`${location.origin}/${current.slug||current.id}`;
+  if($('#calendar-url'))$('#calendar-url').value=new URL(calendarPageUrl(current),location.origin).href;
   syncNativeShareButtons();
   $('#share-dialog').showModal();
  };
@@ -1018,14 +1026,14 @@ function renderShell(){
  };
 
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{
-  if(boardInbox.getWorkspaceMode()!=='calendar')boardInbox.setWorkspaceMode('calendar');
+  if(boardInbox.getWorkspaceMode()!=='calendar')setCalendarWorkspace('calendar');
   setViewMode(b.dataset.view);
  });
  document.querySelectorAll('.sidebar-space-btn[data-workspace-mode],.mobile-bottom-nav [data-workspace-mode]').forEach(btn=>{
-  btn.onclick=()=>boardInbox.setWorkspaceMode(btn.dataset.workspaceMode);
+  btn.onclick=()=>setCalendarWorkspace(btn.dataset.workspaceMode);
  });
  if($('#topbar-board-toggle'))$('#topbar-board-toggle').onclick=()=>{
-  boardInbox.setWorkspaceMode(boardInbox.getWorkspaceMode()==='board'?'calendar':'board');
+  setCalendarWorkspace(boardInbox.getWorkspaceMode()==='board'?'calendar':'board');
  };
  if($('#open-inbox-sidebar-btn'))$('#open-inbox-sidebar-btn').onclick=()=>boardInbox.openInboxDialog('inbox');
  if($('#topbar-inbox-trigger'))$('#topbar-inbox-trigger').onclick=()=>boardInbox.openInboxDialog('inbox');
@@ -1068,16 +1076,15 @@ function movePeriod(n){
 }
 
 async function selectCalendar(ident,updateUrl=true){
- if(updateUrl)closeSettingsPage();
- connected=false;sessions=[];dateNotes.clear();monthNotes.clear();notesRequest++;monthNotesRequest++;
  const target=calendars.find(c=>c.id===ident||c.slug===ident);
  if(!target)return;
+ if(updateUrl)closeSettingsPage();
+ connected=false;sessions=[];dateNotes.clear();monthNotes.clear();notesRequest++;monthNotesRequest++;
  current=target;
  selectedCalendarIds.add(current.id);
  saveSelectedCalendars();
- const canonicalId=current.id,canonicalPath='/'+(current.slug||current.id);
- sessionStorage.setItem('calendar',canonicalId);
- if(updateUrl&&location.pathname!==canonicalPath)history.pushState({calendar:canonicalId},'',canonicalPath);
+ sessionStorage.setItem('calendar',current.id);
+ if(updateUrl)updateCalendarAddress(boardInbox.getWorkspaceMode());
  renderShell();
  renderCalendar();
  const loadPromise=(async ()=>{
@@ -1187,7 +1194,7 @@ function syncCalendarStreams(){
    const stream=new EventSource(`/api/calendars/${calId}/stream`);
    calendarStreams.set(calId,stream);
    stream.onopen=()=>{
-    if(isPrimary){connected=true;revealCalendar();renderPresence();validateCalendarAccess();loadDateNotes().catch(error=>toast(error.message));loadMonthNotes().catch(error=>toast(error.message));}
+    if(isPrimary){connected=true;revealCalendar();renderPresence();validateCalendarAccess();refreshOpenWiki(calId);loadDateNotes().catch(error=>toast(error.message));loadMonthNotes().catch(error=>toast(error.message));}
    };
    stream.onerror=()=>{
     if(isPrimary){connected=false;renderPresence();validateCalendarAccess(true);}
@@ -1206,12 +1213,17 @@ function syncCalendarStreams(){
      loadEventAssignees(calId,form.elements.assignee_id.value);
     }
    });
+   stream.addEventListener('notes',()=>{
+    if(current?.id===calId){loadDateNotes().catch(e=>toast(e.message));refreshOpenWiki(calId);}
+   });
+   stream.addEventListener('month-notes',()=>{
+    if(current?.id===calId){loadMonthNotes().catch(e=>toast(e.message));refreshOpenWiki(calId);}
+   });
+   stream.addEventListener('wiki-posts',()=>refreshOpenWiki(calId));
    if(isPrimary){
     connection=stream;
     stream.addEventListener('access-revoked',()=>{if(deletingCalendarId===calId){stream.close();return;}if(current?.id===calId)denyCalendarAccess('이 캘린더의 참여 권한이 해제됐어요.');else stream.close();});
     stream.addEventListener('session-ended',()=>{if(current?.id===calId)denyCalendarAccess('관리자가 이 기기의 세션을 종료했어요. 다시 로그인해 주세요.');else stream.close();});
-    stream.addEventListener('notes',()=>loadDateNotes().catch(e=>toast(e.message)));
-    stream.addEventListener('month-notes',()=>loadMonthNotes().catch(e=>toast(e.message)));
     stream.addEventListener('event-collab',()=>{
      if(typeof loadCalendarActivities==='function')loadCalendarActivities().catch(()=>{});
      if(editing&&$('#event-dialog')?.open&&typeof loadEventCollaboration==='function')loadEventCollaboration(editing.id).catch(()=>{});
@@ -3340,9 +3352,10 @@ $('#native-share-calendar')?.addEventListener('click',()=>{
 window.onpopstate=()=>{
  if(isSettingsRoute()){restoreSettingsRoute();return;}
  closeSettingsPage();
- const slug=location.pathname.replace(/^\/+/,'').split('/')[0];
+ const slug=location.pathname.replace(/^\/+/, '').split('/')[0];
  const match=calendars.find(c=>c.slug===slug||c.id===slug);
- if(match)selectCalendar(match.slug||match.id,false);
+ if(match && current?.id!==match.id)selectCalendar(match.id,false);
+ restoreCalendarView();
 };
 
 $('#make-invite').onclick=async()=>{
@@ -4103,7 +4116,7 @@ async function denyCalendarAccess(message){
  denyingCalendarAccess=true;
  closeSettingsPage();revealCalendar();
  connection?.close();connection=null;
- connected=false;events=[];sessions=[];current=null;calendars=[];dateNotes.clear();monthNotes.clear();wiki=null;notesRequest++;monthNotesRequest++;
+ connected=false;events=[];sessions=[];current=null;calendars=[];dateNotes.clear();monthNotes.clear();wiki=null;wikiPostsState=null;notesRequest++;monthNotesRequest++;
  selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;
  assigneeRosters.clear();assigneeFormRequest++;showAssigneeLanes=false;laneScrollKey='';
  document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
@@ -4194,29 +4207,109 @@ async function loadMonthNotes(){
  renderCalendar();
 }
 
+function calendarPageUrl(cal, mode='calendar', post=''){
+ const params=new URLSearchParams();
+ const account=sandboxMode?'demo':me.user?.accountKey;
+ if(account)params.set('account',account);
+ if(sandboxMode)params.set('try','1');
+ if(mode!=='calendar')params.set('view',mode);
+ if(post)params.set('post',post);
+ const path='/'+encodeURIComponent(mode==='wiki'?cal.id:cal.slug||cal.id);
+ return path+(params.size?'?'+params:'');
+}
+function updateCalendarAddress(mode, post='', replace=false){
+ if(!current)return;
+ const url=calendarPageUrl(current,mode,post);
+ if(url===location.pathname+location.search)return;
+ history[replace?'replaceState':'pushState']({calendar:current.id},'',url);
+}
+function setCalendarWorkspace(mode){
+ updateCalendarAddress(mode);
+ boardInbox.setWorkspaceMode(mode);
+ if(mode==='wiki'&&current)wiki?.open('',undefined,{updateUrl:false});
+}
+function restoreCalendarView(){
+ const params=new URLSearchParams(location.search);
+ const mode=params.get('view');
+ boardInbox.setWorkspaceMode(mode);
+ const slug=location.pathname.split('/')[1];
+ if(!current || (slug!==current.id && slug!==current.slug))return;
+ if(mode==='wiki')wiki?.open(params.get('post')||'',undefined,{updateUrl:false});
+ if(current && (mode==='wiki'||mode==='board'||!mode) &&
+    [...params.keys()].every(name=>['account','view','post','try'].includes(name))){
+  updateCalendarAddress(mode||'calendar',mode==='wiki'?params.get('post')||'':'',true);
+ }
+}
+
+function wikiState(){
+ if(!wikiPostsState || wikiPostsState.id!==current?.id){
+  wikiPostsState={id:current?.id,posts:new Map(),request:0,loading:false,loaded:false};
+ }
+ return wikiPostsState;
+}
+async function loadWikiPosts(force=false){
+ if(!current)return;
+ const state=wikiState();
+ if(!force && (state.loading||state.loaded))return;
+ const request=++state.request;
+ state.loading=true;
+ renderWiki();
+ try{
+  const posts=await api(`/api/calendars/${state.id}/wiki-posts`);
+  if(state.request!==request)return;
+  state.posts=new Map(posts.map(post=>[post.id,post]));
+  state.loaded=true;
+ }finally{
+  if(state.request===request){
+   state.loading=false;
+   if(current?.id===state.id)renderWiki();
+  }
+ }
+}
+function refreshOpenWiki(calendarId){
+ if(current?.id!==calendarId)return;
+ if(boardInbox.getWorkspaceMode()==='wiki')loadWikiPosts(true).catch(e=>toast(e.message));
+ else if(wikiPostsState?.id===calendarId){wikiPostsState.loaded=false;}
+}
 function renderWiki(){
  const root=$('#wiki-view');
  if(!root||root.hidden)return;
  wiki ||= createWiki({
   locale,esc,getCalendar:()=>current,getUser:()=>me.user?.id,
-  pages:()=>new Map([...dateNotes,...monthNotes]),defaultDate:()=>selected,
+  pages:()=>new Map(wikiState().posts),loading:()=>wikiState().loading,defaultDate:()=>selected,
+  link:post=>calendarPageUrl(current,'wiki',post),
+  navigate:post=>updateCalendarAddress('wiki',post),
   members:async id=>sandboxMode?[{id:'sb-u1',name:locale==='en'?'Jiyoung':'지영'},{id:'sb-u2',name:locale==='en'?'Minsu':'민수'}]:(await api(`/api/calendars/${id}/details`)).members,
-  save:async(id,key,content,version)=>{
-   const monthly=key.length===7;
-   const saved=await api(`/api/calendars/${id}/${monthly?'month-notes':'notes'}/${key}`,'PUT',{content,version});
-   if(current?.id===id){
-    if(monthly)monthNotesRequest++;else notesRequest++;
-    (monthly?monthNotes:dateNotes).set(key,saved);
-    renderCalendar();
+  save:async(id,post,draft)=>{
+   const state=wikiState();
+   const path=`/api/calendars/${id}/wiki-posts`+(post?'/'+post:'');
+   const data={content:draft.content,...(post?{version:draft.version}:{}),
+    ...(!draft.legacy?{title:draft.title,period:draft.period}:{})};
+   const saved=await api(path,post?'PATCH':'POST',data);
+   if(state.id===id && current?.id===id){
+    if(saved.legacy && !saved.content)state.posts.delete(saved.id);
+    else state.posts.set(saved.id,saved);
+    loadWikiPosts(true).catch(e=>toast(e.message));
+    if(saved.legacy){
+     const monthly=saved.period.length===7;
+     const notes=monthly?monthNotes:dateNotes;
+     notes.set(saved.period,saved);
+     renderCalendar();
+    }
    }
+   return saved.legacy && !saved.content ? null : saved;
   },
-  reload:()=>Promise.all([loadDateNotes(),loadMonthNotes()])
+  reload:()=>loadWikiPosts(true)
  });
  wiki.render(root);
 }
 function openWikiPage(key){
  boardInbox.setWorkspaceMode('wiki');
- if(current)wiki?.open(key);
+ if(!current)return;
+ const legacyId=(key.length===7?'month-':'day-')+key;
+ const oldNote=(key.length===7?monthNotes:dateNotes).get(key);
+ if(wikiState().posts.has(legacyId) || oldNote?.content)wiki?.open(legacyId,undefined,{filterPeriod:key});
+ else wiki?.open('',undefined,{period:key,filterPeriod:key});
 }
 
 let migrationSources=[],migrationTargets=[],migrationPreview=null,migrationResult=null,migrationLoading=0,migrationBusy=false;

@@ -159,6 +159,43 @@ export function createDefaultSandboxData(baseDate = new Date(), locale = 'ko') {
   };
 }
 
+function sampleWikiPosts(baseDate, locale) {
+  const titles = [
+    ['이달의 계획','Plans for the month','今月の計画'],
+    ['회의록','Meeting notes','議事録'],
+    ['주말 준비','Weekend plans','週末の予定'],
+    ['장보기 목록','Shopping list','買い物リスト'],
+    ['행사 준비','Event preparations','イベントの準備'],
+    ['여행 일정','Travel itinerary','旅行日程'],
+    ['팀 작업 정리','Team planning','チームの作業計画'],
+    ['스터디 계획','Study plan','勉強会の計画'],
+    ['진행 상황 점검','Progress check','進捗確認'],
+    ['지난달 돌아보기','Monthly recap','先月の振り返り'],
+    ['가족 모임','Family meetup','家族の集まり'],
+    ['준비물 체크','Packing checklist','持ち物リスト'],
+    ['프로젝트 아이디어','Project ideas','プロジェクトのアイデア'],
+    ['읽을 자료','Reading list','読む資料'],
+    ['다음 모임 안건','Next meeting agenda','次回の議題'],
+    ['일정 조정','Schedule changes','日程調整'],
+    ['사진 정리','Photo album','写真アルバム'],
+    ['월간 예산','Monthly budget','月間予算'],
+    ['공유할 링크','Links to share','共有リンク'],
+    ['이번 주 할 일','Tasks for this week','今週のタスク'],
+  ];
+  const language = locale === 'ja' ? 2 : locale === 'en' ? 1 : 0;
+  const nextSteps = ['다음 모임 전까지 확인하기','Review before the next meeting','次回の会議までに確認する'][language];
+  return titles.map((names,index) => {
+    const date = new Date(baseDate.getFullYear(),baseDate.getMonth()-Math.floor(index/7),1+index%7,12);
+    const day = formatDateKey(date);
+    const period = index%5 === 0 ? day.slice(0,7) : day;
+    return {
+      id:'demo-wiki-'+(index+1),title:names[language],period,
+      content:`h1. ${names[language]}\n[] ${nextSteps} //[${day}]`,
+      version:1,updated_at:date.toISOString(),legacy:false,
+    };
+  });
+}
+
 export function createSandboxStore(storage = null, baseDate = new Date(), locale = 'ko') {
   let state = null;
   if (storage) {
@@ -173,6 +210,8 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
   if (!state) {
     state = createDefaultSandboxData(baseDate, locale);
   }
+
+  state.wikiPosts ??= sampleWikiPosts(baseDate,locale);
 
   function persist() {
     if (!storage) return;
@@ -191,6 +230,7 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
 
   function clear() {
     state = createDefaultSandboxData(baseDate, locale);
+    state.wikiPosts = sampleWikiPosts(baseDate,locale);
     if (storage) {
       try {
         storage.removeItem(SANDBOX_STORAGE_KEY);
@@ -321,6 +361,43 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
       state.monthlyItems = state.monthlyItems.filter(item => item.id !== monthlyMatch[1]);
       persist();
       return { ok: true };
+    }
+
+    const wikiRoute = cleanPath.match(/^\/api\/calendars\/sandbox-default\/wiki-posts(?:\/([\w-]+))?$/);
+    if (wikiRoute) {
+      const id = wikiRoute[1];
+      const legacy = [];
+      for (const [kind, notes] of [['day',state.dateNotes],['month',state.monthNotes]]) {
+        for (const [period, entry] of Object.entries(notes || {})) {
+          const content = typeof entry === 'string' ? entry : entry.content;
+          if (content?.trim()) legacy.push({id:kind+'-'+period,title:period,period,content,version:entry.version || 1,legacy:true});
+        }
+      }
+      const posts = [...state.wikiPosts,...legacy];
+      const post = posts.find(item=>item.id===id);
+      const error = (status, message) => { throw Object.assign(new Error(message),{status}); };
+      if (method === 'GET') {
+        if (id) return post || error(404,'Wiki 글을 찾을 수 없습니다.');
+        const params = new URL(path,'https://sandbox.invalid').searchParams;
+        const month = params.get('month'), date = params.get('date');
+        return posts.filter(item=>(!month || item.period.startsWith(month)) && (!date || item.period===date));
+      }
+      if (method === 'POST' && !id) {
+        const created = {id:nextId('demo-post'),title:data.title.trim(),period:data.period,
+          content:data.content.trim(),version:1,updated_at:new Date().toISOString(),legacy:false};
+        state.wikiPosts.push(created); persist(); return created;
+      }
+      if (method === 'PATCH' && id) {
+        if (!post) error(404,'Wiki 글을 찾을 수 없습니다.');
+        if (post.version!==data.version) error(409,'다른 사람이 메모를 변경했어요. 취소를 눌러 최신 내용을 확인한 후 다시 수정해 주세요.');
+        const updated = {...post,...data,version:post.version+1,updated_at:new Date().toISOString()};
+        if (post.legacy) {
+          const notes = post.period.length===7 ? state.monthNotes : state.dateNotes;
+          notes[post.period] = {content:updated.content,version:updated.version};
+        } else state.wikiPosts[state.wikiPosts.findIndex(item=>item.id===id)] = updated;
+        persist(); return updated;
+      }
+      error(405,'허용되지 않은 요청입니다.');
     }
 
     // Date notes

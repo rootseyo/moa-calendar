@@ -53,21 +53,25 @@ export function normalizeWikiDate(value) {
   return year > 0 && localDateKey(new Date(key+'T12:00:00')) === key ? key : '';
 }
 
-export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDate, members, save, reload}) {
+export function createWiki({locale, esc, getCalendar, getUser, pages, loading, defaultDate, members, save, reload, link, navigate}) {
   const t = (ko, en, ja) => locale === 'ja' ? ja : locale === 'en' ? en : ko;
-  const drafts = new Map(), selections = new Map();
+  const drafts = new Map();
+  let filter = {mode:'all', value:''};
   let root, calendar, key, view = 'page', mine = false, editorStamp, editorNode;
   const pageId = () => calendar + '/' + key;
-  const stored = () => pages().get(key) || {content:'', version:0};
+  const stored = () => pages().get(key) || {title:'', period:defaultDate(), content:'', version:0};
   const source = () => drafts.get(pageId()) || stored();
   const writable = () => getCalendar()?.role !== 'viewer';
   const el = selector => root.querySelector(selector);
 
-  function open(page, line) {
-    if (!page) return;
+  function open(page = '', line, {period, filterPeriod, updateUrl = true} = {}) {
     key = page;
-    selections.set(calendar, page);
+    if (filterPeriod) filter = {mode:filterPeriod.length === 7 ? 'month' : 'date',value:filterPeriod};
+    if (period && !page) {
+      drafts.set(pageId(), {...source(),period});
+    }
     view = 'page';
+    if (updateUrl) navigate(page);
     render(root);
     if (line !== undefined) {
       const field = fields(line)[0];
@@ -86,7 +90,8 @@ export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDat
     }
     if (calendar !== cal.id) {
       calendar = cal.id;
-      key = selections.get(calendar) || defaultDate();
+      key = '';
+      filter = {mode:'all', value:''};
       view = 'page';
     }
     if (!writable()) {
@@ -94,7 +99,7 @@ export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDat
     }
     if (!el('.wiki-body')) {
       root.innerHTML = `<header class="wiki-header"><h2>Wiki</h2><span class="task-board-cal-pill"></span></header>
-        <nav class="wiki-tabs"><button data-tab="page">${t('노트','Notes', 'ノート')}</button><button data-tab="todo">To Do List</button></nav>
+        <nav class="wiki-tabs"><button data-tab="page">${t('게시판','Board','掲示板')}</button><button data-tab="todo">To Do List</button></nav>
         <div class="wiki-body"></div>`;
       root.querySelectorAll('[data-tab]').forEach(btn => btn.onclick = () => {
         view = btn.dataset.tab;
@@ -108,53 +113,133 @@ export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDat
       renderTasks();
       return;
     }
-    const data = source();
     const body = el('.wiki-body');
-    const stamp = JSON.stringify([calendar, key, data.content, data.version, !!data.saving, writable()]);
-    if (editorNode !== body || editorStamp !== stamp) {
+    if (editorNode !== body) {
+      body.innerHTML = '<section class="wiki-compose"></section><section class="wiki-posts"></section>';
       editorNode = body;
-      body.innerHTML = `<div class="wiki-controls">
-        <select class="wiki-scope" aria-label="${t('노트 종류','Note type', 'ノートの種類')}"><option value="day">${t('날짜 노트','Daily note', '日別ノート')}</option><option value="month">${t('월 노트','Monthly note', '月別ノート')}</option></select>
-        <input class="wiki-period" aria-label="${t('노트 날짜','Note date', 'ノートの日付')}" type="${key.length === 7 ? 'month' : 'date'}" value="${esc(key)}">
-        <select class="wiki-index" aria-label="${t('노트 목록','Note index', 'ノート一覧')}"></select></div>
-        <h3>${esc(key)}</h3>
-        ${writable() ? `<p class="wiki-hint">${t('[] 체크박스 · // 날짜 · @ 담당자 · - 목록 · h1. 제목','[] checkbox · // date · @ assignee · - bullet · h1. heading', '[] チェックボックス · // 日付 · @ 担当者 · - リスト · h1. 見出し')}</p>` : ''}
-        <div class="wiki-editor"></div><div class="wiki-footer"><span class="wiki-status" role="status"></span>
-        <button class="secondary wiki-cancel">${t('취소','Cancel', 'キャンセル')}</button><button class="primary wiki-save">${t('저장','Save', '保存')}</button></div>`;
-      el('.wiki-scope').value = key.length === 7 ? 'month' : 'day';
-      el('.wiki-scope').onchange = e => open(e.target.value === 'month' ? key.slice(0,7) : key + '-01');
-      el('.wiki-period').onchange = e => { if (e.target.value && e.target.validity.valid) open(e.target.value); };
-      el('.wiki-index').onchange = e => open(e.target.value);
-      el('.wiki-cancel').onclick = () => { drafts.delete(pageId()); editorStamp = null; render(root); };
-      el('.wiki-save').onclick = savePage;
-      drawRows();
-      editorStamp = stamp;
+      editorStamp = null;
     }
-    const keys = new Set([...pages()].filter(([,p]) => p.content).map(([k]) => k));
-    for (const id of drafts.keys()) if (id.startsWith(calendar + '/')) keys.add(id.slice(calendar.length + 1));
-    const options = '<option value="">' + t('노트 목록', 'Note index', 'ノート一覧') + '</option>' +
-      [...keys].sort().reverse().map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
-    if (el('.wiki-index').innerHTML !== options) el('.wiki-index').innerHTML = options;
+    renderEditor();
+    renderPosts();
+  }
+
+  const stamp = data => JSON.stringify([calendar,key,data.title,data.period,data.content,data.version,!!data.saving,writable()]);
+  function renderEditor() {
+    const data = source(), section = el('.wiki-compose');
+    if (editorStamp === stamp(data)) return;
+    editorStamp = stamp(data);
+    if (key && !pages().has(key) && !drafts.has(pageId())) {
+      section.innerHTML = `<p role="status">${loading() ? t('글을 불러오는 중…','Loading post…','投稿を読み込み中…') :
+        t('글을 찾을 수 없습니다.','Post not found.','投稿が見つかりません。')}</p><button class="secondary wiki-new">${t('목록으로','Back to board','掲示板に戻る')}</button>`;
+      el('.wiki-new').onclick = () => open();
+      // Loading completion must replace even an unchanged empty draft.
+      editorStamp = null;
+      return;
+    }
+    if (!key && !writable()) { section.replaceChildren(); return; }
+    const locked = !writable() || data.saving;
+    const month = data.period.length === 7;
+    section.innerHTML = `<div class="wiki-compose-heading"><h3>${key ? esc(data.title) : t('글 작성','Write a post','投稿を作成')}</h3>
+      ${key ? `<a class="wiki-permalink" href="${esc(link(key))}">${t('글 주소','Post link','投稿リンク')}</a>` : ''}</div>
+      ${key && writable() ? `<button class="secondary wiki-new">${t('새 글','New post','新規投稿')}</button>` : ''}
+      ${!locked && !data.legacy ? `<label class="wiki-title-label">${t('제목','Title','タイトル')}
+        <input class="wiki-title" maxlength="120" value="${esc(data.title)}"></label>` : ''}
+      <div class="wiki-controls">
+        <select class="wiki-scope" aria-label="${t('글 종류','Post type','投稿の種類')}" ${locked || data.legacy ? 'disabled' : ''}><option value="day">${t('일별','Daily','日別')}</option><option value="month">${t('월별','Monthly','月別')}</option></select>
+        <input class="wiki-period" aria-label="${t('글 날짜','Post date','投稿日')}" ${locked || data.legacy ? 'disabled' : ''} type="${month ? 'month' : 'date'}" value="${esc(data.period)}">
+      </div>
+      ${!locked ? `<p class="wiki-hint">${t('[] 체크박스 · // 날짜 · @ 담당자 · - 목록 · h1. 제목','[] checkbox · // date · @ assignee · - bullet · h1. heading','[] チェックボックス · // 日付 · @ 担当者 · - リスト · h1. 見出し')}</p>` : ''}
+      <div class="wiki-editor"></div><div class="wiki-footer"><span class="wiki-status" role="status"></span>
+        <button class="secondary wiki-cancel">${t('취소','Cancel','キャンセル')}</button>
+        <button class="primary wiki-save">${key ? t('저장','Save','保存') : t('등록','Publish','投稿')}</button></div>`;
+    if (el('.wiki-new')) el('.wiki-new').onclick = () => open();
+    if (el('.wiki-title')) el('.wiki-title').oninput = e => updateDraft({title:e.target.value});
+    el('.wiki-scope').value = month ? 'month' : 'day';
+    el('.wiki-scope').onchange = e => {
+      const period = source().period;
+      updateDraft({period:e.target.value === 'month' ? period.slice(0,7) : period+'-01'});
+      editorStamp = null;
+      renderEditor();
+    };
+    el('.wiki-period').onchange = e => { if (e.target.value && e.target.validity.valid) updateDraft({period:e.target.value}); };
+    el('.wiki-cancel').onclick = () => { drafts.delete(pageId()); editorStamp = null; render(root); };
+    el('.wiki-save').onclick = savePage;
+    drawRows();
     status();
+  }
+
+  function renderPosts() {
+    const section = el('.wiki-posts');
+    if (!section.querySelector('.wiki-filter')) {
+      section.innerHTML = `<h3>${t('글 목록','Posts','投稿一覧')}</h3>
+        <div class="wiki-controls">
+          <select class="wiki-filter" aria-label="${t('날짜 필터','Date filter','日付フィルター')}">
+            <option value="all">${t('전체','All dates','すべて')}</option>
+            <option value="month">${t('월별','By month','月別')}</option>
+            <option value="date">${t('일별','By day','日別')}</option>
+          </select><input class="wiki-filter-period" aria-label="${t('필터 날짜','Filter date','フィルターの日付')}" hidden>
+        </div><ul class="wiki-post-list"></ul>`;
+      el('.wiki-filter').onchange = e => {
+        filter.mode = e.target.value;
+        filter.value = filter.mode === 'month' ? defaultDate().slice(0,7) : defaultDate();
+        renderPosts();
+      };
+      el('.wiki-filter-period').onchange = e => {
+        filter.value = e.target.value;
+        renderPosts();
+      };
+    }
+    el('.wiki-filter').value = filter.mode;
+    const period = el('.wiki-filter-period');
+    period.hidden = filter.mode === 'all';
+    if (filter.mode !== 'all') {
+      period.type = filter.mode;
+      period.value = filter.value;
+    }
+    const posts = [...pages().values()].filter(post => !filter.value || filter.mode === 'all' ||
+      (filter.mode === 'month' ? post.period.slice(0,7) : post.period) === filter.value)
+      .sort((a,b)=>b.period.localeCompare(a.period) || String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    const list = el('.wiki-post-list');
+    list.replaceChildren();
+    for (const post of posts) {
+      const item = document.createElement('li');
+      const anchor = document.createElement('a');
+      anchor.href = link(post.id);
+      if (post.id === key) anchor.setAttribute('aria-current','page');
+      anchor.innerHTML = `<strong>${esc(post.title)}</strong><time>${esc(post.period)}</time>`;
+      anchor.onclick = e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault(); open(post.id); el('.wiki-compose')?.scrollIntoView({block:'nearest'});
+      };
+      item.append(anchor); list.append(item);
+    }
+    if (!posts.length) {
+      const message = document.createElement('li');
+      message.className = 'muted';
+      message.textContent = loading() ? t('글을 불러오는 중…','Loading posts…','投稿を読み込み中…') : t('이 기간에 글이 없습니다.','No posts for this period.','この期間に投稿はありません。');
+      list.append(message);
+    }
   }
 
   function status() {
     const draft = drafts.get(pageId());
-    el('.wiki-save').hidden = el('.wiki-cancel').hidden = !draft || !writable();
-    el('.wiki-save').disabled = !!draft?.saving || (draft?.content.length || 0) > 5000;
+    el('.wiki-save').hidden = !writable() || (key && !draft);
+    el('.wiki-cancel').hidden = !draft || !writable();
+    el('.wiki-save').disabled = !draft || !!draft.saving || draft.content.length > 5000 || (!draft.legacy && !draft.title.trim());
     el('.wiki-cancel').disabled = !!draft?.saving;
-    el('.wiki-status').textContent = draft?.error || (draft ? (draft.saving ? t('저장 중…','Saving…', '保存中…') :
-      t('저장 전','Unsaved', '未保存') + ' · ' + draft.content.length + ' / 5,000') : (writable() ? '' : t('보기 전용','Read only', '閲覧専用')));
+    el('.wiki-status').textContent = draft?.error || (draft ? (draft.saving ? t('저장 중…','Saving…','保存中…') :
+      t('저장 전','Unsaved','未保存') + ' · ' + draft.content.length + ' / 5,000') : (writable() ? '' : t('보기 전용','Read only','閲覧専用')));
   }
 
   async function savePage() {
-    const id = pageId(), cal = calendar, draft = drafts.get(id);
-    if (!draft || draft.saving || !writable() || draft.content.length > 5000) return;
+    const id = pageId(), cal = calendar, post = key, draft = drafts.get(id);
+    if (!draft || draft.saving || !writable() || draft.content.length > 5000 || (!draft.legacy && !draft.title.trim())) return;
     draft.saving = true;
     render(root);
     try {
-      await save(cal, key, draft.content, draft.version);
+      const saved = await save(cal,post,draft);
       drafts.delete(id);
+      if (saved && getCalendar()?.id === cal && pageId() === id && view === 'page' && !root.hidden) open(saved.id);
     } catch (error) {
       draft.error = error.message;
       if (error.status === 409 && getCalendar()?.id === cal) {
@@ -168,11 +253,15 @@ export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDat
 
   const fields = i => [...el('.wiki-editor').children[i]?.querySelectorAll('.wiki-text') || []];
 
-  function edit(lines) {
-    const data = source(), content = lines.join('\n');
-    drafts.set(pageId(), {content, version:data.version});
-    editorStamp = JSON.stringify([calendar, key, content, data.version, false, writable()]);
+  function updateDraft(patch) {
+    const data = {...source(),...patch,error:''};
+    drafts.set(pageId(),data);
+    editorStamp = stamp(data);
     status();
+  }
+
+  function edit(lines) {
+    updateDraft({content:lines.join('\n')});
   }
 
   function focusLine(i, segment, pos) {
@@ -440,7 +529,7 @@ export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDat
     }
     const list = el('.wiki-task-list');
     const all = pages();
-    for (const [id,draft] of drafts) if (id.startsWith(calendar+'/')) all.set(id.slice(calendar.length+1),draft);
+    for (const [id,draft] of drafts) if (id.startsWith(calendar+'/') && id !== calendar+'/') all.set(id.slice(calendar.length+1),draft);
     for (const [page,data] of [...all].sort(([a],[b])=>b.localeCompare(a))) {
       data.content.split('\n').forEach((line,i)=>{
         const task = parseWikiLine(line);
@@ -448,7 +537,7 @@ export function createWiki({locale, esc, getCalendar, getUser, pages, defaultDat
         const assignees = task.parts.flatMap(part => part.member ? [part.member] : []);
         if (user && mine && !assignees.some(member=>member.id === user)) return;
         const title = task.parts.filter(part=>typeof part === 'string').join(' ').trim();
-        const details = [...assignees.map(member=>'@'+member.name), page,
+        const details = [...assignees.map(member=>'@'+member.name), data.title, data.period,
           ...task.parts.flatMap(part=>part.date ? [part.date] : [])];
         const item = document.createElement('li');
         const btn = document.createElement('button');

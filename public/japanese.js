@@ -1,5 +1,9 @@
 // Japanese translations of static interface copy.
 export const japanese = {
+ "Wiki 글을 찾을 수 없습니다.": "Wikiの投稿が見つかりません。",
+ "Wiki 날짜를 확인해 주세요.": "Wikiの日付を確認してください。",
+ "Wiki 글의 입력값을 확인해 주세요.": "Wikiの投稿内容を確認してください。",
+ "Wiki 제목과 날짜를 확인해 주세요.": "タイトルと日付を確認してください。",
   "월간 일정": "月の予定",
   "불러오는 중…": "読み込み中…",
   "메모": "メモ",

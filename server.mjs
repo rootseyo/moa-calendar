@@ -1,3 +1,4 @@
+import { handleWikiPosts } from './wiki-posts.mjs';
 import http from 'node:http';
 import { db, query, transaction } from './db.mjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -616,7 +617,7 @@ async function handleRequest(req,res){
    const icloudConn = await one("SELECT id, connection_status FROM calendar_connections WHERE user_id=$1 AND provider='icloud'", user.id).catch(()=>null);
    hasICloudCalendar = Boolean(icloudConn && icloudConn.connection_status === 'connected');
   }
-  return json({user:user?{id:user.id,name:user.name,linked,hasGoogleCalendar,hasICloudCalendar}:null,demo,providers:Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,Boolean(v.id&&(k==='kakao'||v.secret))]))});
+  return json({user:user?{id:user.id,accountKey:hash('moa-account:'+user.id).slice(0,32),name:user.name,linked,hasGoogleCalendar,hasICloudCalendar}:null,demo,providers:Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,Boolean(v.id&&(k==='kakao'||v.secret))]))});
  }
  if(p==='/api/me'&&req.method==='PATCH'){
  if(!user)fail(401,'로그인이 필요합니다.');const b=await body(req);
@@ -1470,8 +1471,9 @@ async function handleRequest(req,res){
    }
    return json({ok:true});
   }
- const route=p.match(/^\/api\/calendars\/([\w-]+)\/(events|monthly-items|stream|invites|details|settings|members|access|administrator|notes|month-notes|activities|polls|ical-feed|tasks)(?:\/([\w-]+))?$/);
+ const route=p.match(/^\/api\/calendars\/([\w-]+)\/(events|monthly-items|stream|invites|details|settings|members|access|administrator|notes|month-notes|activities|polls|ical-feed|tasks|wiki-posts)(?:\/([\w-]+))?$/);
  if(!route)fail(404,'경로를 찾을 수 없습니다.');const [,ident,kind,eventId]=route;const m=await member(ident,user);const id=m.id,role=m.role;
+ if(kind==='wiki-posts')return handleWikiPosts({req,res,url,calendarId:id,postId:eventId,user,all,transaction,body,json,fail,broadcast});
  if(kind==='tasks'){
   if(req.method==='GET'){
    const readOnlyRow=await one("SELECT 1 FROM calendars c WHERE c.id=$1 AND (c.source_provider='google' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id AND (ec.is_read_only OR ec.sync_direction='read_only')))",id);

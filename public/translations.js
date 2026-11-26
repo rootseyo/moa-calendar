@@ -1,4 +1,4 @@
-import { japanese } from './japanese.js?v=20261128-wiki-v1';
+import { japanese } from './japanese.js?v=20261128-wiki-posts-v1';
 export const assigneeCopy = {
  ko: {
   assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
@@ -25,6 +25,10 @@ export const assigneeCopy = {
 
 // UI source translations only. Never run this over calendar names, event titles or notes.
 export const english = {
+ "Wiki 글을 찾을 수 없습니다.": "Wiki post not found.",
+ "Wiki 날짜를 확인해 주세요.": "Choose a valid Wiki date.",
+ "Wiki 글의 입력값을 확인해 주세요.": "Check the Wiki post fields.",
+ "Wiki 제목과 날짜를 확인해 주세요.": "Enter a title and a valid Wiki date.",
  "월간 일정": "Monthly event",
  "불러오는 중…": "Loading…",
  "메모": "Notes",
