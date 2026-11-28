@@ -15,6 +15,9 @@ const mobileCalendar=window.matchMedia('(max-width:600px)');
 mobileCalendar.addEventListener('change',()=>{
  if(current)renderCalendar();
 });
+// Desktop layout where the calendar column has a fixed height (see style.css, min-width:851px).
+const fillCalendar=window.matchMedia('(min-width:851px)');
+let lastMonthLayoutKey='',monthResizeTimer=0;
 let deletingCalendarId=null;
 let me={providers:{kakao:true,google:true}}, calendars=[], current, events=[], connection, sessions=[], connected=false, editing=null;
 let sandboxMode=false, sandboxStore=null;
@@ -528,9 +531,9 @@ function formatKoreanTime(timeStr){
  return `${period}${displayH}시${m}분`;
 }
 
-function mobileNavIcon(kind){
+function navIcon(kind,size=22){
  const paths={wiki:'<path d="M4 4h11a3 3 0 0 1 3 3v13H6a2 2 0 0 1-2-2V4Zm0 13a2 2 0 0 1 2-2h12M8 8h6"/>',calendar:'<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4M8.5 14h2M13.5 14h2M8.5 17h2"/>',board:'<rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M9.2 4v16M14.8 4v16M5.8 8h1.4M11.3 8h1.4M11.3 11h1.4M16.8 8h1.4"/>',inbox:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>',day:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 13h6M9 16h4"/>',week:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11M15 9v11"/>',month:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11M15 9v11M4 14h16"/>',sessions:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5v1"/>',profile:'<circle cx="12" cy="8" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'};
- return `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`;
+ return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`;
 }
 function renderMobileProfile(){
  if(!me?.user)return;
@@ -720,7 +723,7 @@ function initializeSettingsPage(){
  document.querySelectorAll('[data-settings-icon]').forEach(el=>{
   const kind=el.dataset.settingsIcon;
   const extra={cloud:'<path d="M7 18a5 5 0 1 1 1-10 6 6 0 0 1 11 3 3.5 3.5 0 0 1-1 7Z"/>',import:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',preferences:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>'};
-  el.innerHTML=extra[kind]?`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${extra[kind]}</svg>`:mobileNavIcon(kind);
+  el.innerHTML=extra[kind]?`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${extra[kind]}</svg>`:navIcon(kind);
  });
  $('#settings-page').addEventListener('click',e=>{
   const link=e.target.closest('[data-settings-section],[data-settings-return]');
@@ -834,9 +837,9 @@ function renderShell(){
    <button class="secondary full schedule-share-trigger-btn" id="open-poll-btn" type="button"><span aria-hidden="true">🗳️</span> 약속 시간 투표</button>
    <div class="nav-caption">MY SPACE</div>
    <div class="sidebar-space-nav" role="group" aria-label="작업 공간 전환">
-    <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='calendar'?'nav-active active':''}" data-workspace-mode="calendar" aria-pressed="${boardInbox.getWorkspaceMode()==='calendar'}"><span aria-hidden="true">▦</span> <span>공유 캘린더</span></button>
-    <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='board'?'nav-active active':''}" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}"><span aria-hidden="true">▤</span> <span>Task Board</span></button>
-    <button type="button" class="sidebar-space-btn" data-workspace-mode="wiki"><span aria-hidden="true">▧</span> <span>Wiki</span></button>
+    <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='calendar'?'nav-active active':''}" data-workspace-mode="calendar" aria-pressed="${boardInbox.getWorkspaceMode()==='calendar'}">${navIcon('calendar',16)}<span>Calendar</span></button>
+    <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='board'?'nav-active active':''}" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}">${navIcon('board',16)}<span>Task</span></button>
+    <button type="button" class="sidebar-space-btn" data-workspace-mode="wiki">${navIcon('wiki',16)}<span>Wiki</span></button>
     <button type="button" class="sidebar-space-btn sidebar-inbox-btn" id="open-inbox-sidebar-btn"><span aria-hidden="true">✉</span> <span>쪽지함</span><span class="inbox-unread-badge" data-inbox-unread-badge ${boardInbox.getUnreadCount()>0?'':'hidden'}>${boardInbox.getUnreadCount()}</span></button>
    </div>
    <div class="calendar-heading"><span>내 캘린더 <span class="calendar-count-badge" id="cal-count-badge">${selectedCalendarIds.size}/${calendars.length}</span></span><button class="icon" id="new-calendar" aria-label="새 캘린더 만들기"><span aria-hidden="true">＋</span><span class="calendar-create-label">새 캘린더 만들기</span></button></div>
@@ -850,7 +853,7 @@ function renderShell(){
      <h1 class="calendar-title" title="${esc(getCalendarTitle())}">${esc(getCalendarTitle())}</h1>
     </div>
     <div class="topbar-actions">
-     <button type="button" class="topbar-board-toggle ${boardInbox.getWorkspaceMode()==='board'?'active':''}" id="topbar-board-toggle" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}" title="Task Board"><span aria-hidden="true">▤</span> <span>Task Board</span></button>
+     <button type="button" class="topbar-board-toggle ${boardInbox.getWorkspaceMode()==='board'?'active':''}" id="topbar-board-toggle" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}" title="Task">${navIcon('board',16)}<span>Task</span></button>
      <button type="button" class="topbar-inbox-trigger" id="topbar-inbox-trigger" aria-label="쪽지함" title="쪽지함"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 6.5 8.5 6 8.5-6"/></svg><span class="topbar-inbox-label">쪽지함</span><span class="inbox-unread-badge" data-inbox-unread-badge ${boardInbox.getUnreadCount()>0?'':'hidden'}>${boardInbox.getUnreadCount()}</span></button>
      <button class="secondary" id="share" hidden aria-label="초대 링크 및 캘린더 주소 공유"><span aria-hidden="true">↗</span><span class="share-label-desktop">초대 / 주소 공유</span><span class="share-label-mobile">초대·공유</span></button>
      <button class="mobile-feedback-trigger" id="mobile-feedback-trigger" type="button" aria-label="기능 개선 · 버그 제보" title="기능 개선 · 버그 제보"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></button>
@@ -921,12 +924,12 @@ function renderShell(){
    </div>
   </main>
   <nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
-   <button type="button" data-workspace-mode="calendar" aria-pressed="${boardInbox.getWorkspaceMode()==='calendar'}">${mobileNavIcon('calendar')}<span>캘린더</span></button>
-   <button type="button" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}">${mobileNavIcon('board')}<span>Task Board</span></button>
-   <button type="button" data-workspace-mode="wiki">${mobileNavIcon('wiki')}<span>Wiki</span></button>
-   <button type="button" id="mobile-inbox-trigger" class="mobile-inbox-trigger">${mobileNavIcon('inbox')}<span>쪽지함</span><span class="inbox-unread-badge mobile-nav-badge" data-inbox-unread-badge ${boardInbox.getUnreadCount()>0?'':'hidden'}>${boardInbox.getUnreadCount()}</span></button>
-   <button type="button" id="mobile-sessions-trigger" aria-controls="settings-page">${mobileNavIcon('sessions')}<span>접속 <span id="mobile-nav-session-count">0</span></span></button>
-   <button type="button" id="mobile-profile-trigger" aria-controls="settings-page">${mobileNavIcon('profile')}<span>마이페이지</span></button>
+   <button type="button" data-workspace-mode="calendar" aria-pressed="${boardInbox.getWorkspaceMode()==='calendar'}">${navIcon('calendar')}<span>Calendar</span></button>
+   <button type="button" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}">${navIcon('board')}<span>Task</span></button>
+   <button type="button" data-workspace-mode="wiki">${navIcon('wiki')}<span>Wiki</span></button>
+   <button type="button" id="mobile-inbox-trigger" class="mobile-inbox-trigger">${navIcon('inbox')}<span>쪽지함</span><span class="inbox-unread-badge mobile-nav-badge" data-inbox-unread-badge ${boardInbox.getUnreadCount()>0?'':'hidden'}>${boardInbox.getUnreadCount()}</span></button>
+   <button type="button" id="mobile-sessions-trigger" aria-controls="settings-page">${navIcon('sessions')}<span>접속 <span id="mobile-nav-session-count">0</span></span></button>
+   <button type="button" id="mobile-profile-trigger" aria-controls="settings-page">${navIcon('profile')}<span>마이페이지</span></button>
   </nav>
   <button class="mobile-create-action" id="mobile-create-event" aria-label="선택한 날짜에 새 일정 만들기"><span aria-hidden="true">＋</span></button>
  </div>`;
@@ -2266,9 +2269,12 @@ function initializeLunarSettings(){
 }
 
 function renderMonthView(){
- const visibleCount=mobileCalendar.matches?2:3;
- const start=new Date(month.getFullYear(),month.getMonth(),1-month.getDay());
- const days=Array.from({length:42},(_,i)=>{
+ const layout=monthGridLayout();
+ lastMonthLayoutKey=`${layout.weeks}:${layout.visibleCount}`;
+ const visibleCount=layout.visibleCount;
+ const nextMonth=new Date(month.getFullYear(),month.getMonth()+1,1);
+ const start=new Date(month.getFullYear(),month.getMonth(),1-new Date(month.getFullYear(),month.getMonth(),1).getDay());
+ const days=Array.from({length:layout.weeks*7},(_,i)=>{
   const d=new Date(start);
   d.setDate(start.getDate()+i);
   const key=dateKey(d);
@@ -2276,13 +2282,13 @@ function renderMonthView(){
  });
 
  const weekAllocations=[];
- for(let w=0;w<6;w++){
+ for(let w=0;w<layout.weeks;w++){
   const weekKeys=days.slice(w*7,w*7+7).map(day=>day.key);
   weekAllocations.push(allocateWeekSlots(weekKeys));
  }
 
  const todayKey=dateKey(new Date());
- $('#calendar').innerHTML=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div><div class="month-grid">${days.map((day,i)=>{
+ $('#calendar').innerHTML=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div><div class="month-grid ${layout.extended?'is-extended':''}"${layout.rowMin?` style="--month-row-min:${layout.rowMin}px"`:''}>${days.map((day,i)=>{
   const {d,key,items,holiday}=day;
   const col=i%7;
   const weekIndex=Math.floor(i/7);
@@ -2297,14 +2303,17 @@ function renderMonthView(){
   const renderedEvents=visibleSlots.filter(Boolean);
   const hiddenCount=items.length-renderedEvents.length;
   const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
-  const isOutside=d.getMonth()!==month.getMonth();
+  const inNextMonth=layout.extended&&d.getMonth()===nextMonth.getMonth()&&d.getFullYear()===nextMonth.getFullYear();
+  const isOutside=d.getMonth()!==month.getMonth()&&!inNextMonth;
+  const monthStartLabel=inNextMonth&&d.getDate()===1?`<span class="month-start-label">${esc(d.toLocaleDateString(locale,{month:'short'}))}</span>`:'';
   // Weather only for today/future days in this month; lunar dates only for this month (less noise per cell)
   const showWeather=!isOutside&&key>=todayKey;
 
-  return `<div class="day ${isOutside?'outside':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
+  return `<div class="day ${isOutside?'outside':''} ${inNextMonth?'next-month':''} ${monthStartLabel?'month-first':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
    <div class="day-header-row">
     <div class="calendar-date-pair">
      <button class="day-number ${key===dateKey(new Date())?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
+     ${monthStartLabel}
      ${showWeather?renderWeatherBadge(key,'month'):''}
     </div>
     <div class="calendar-date-detail">
@@ -2387,6 +2396,39 @@ async function saveLaneDrop(event,update){
  }
  await loadAllSelectedEvents();
  renderCalendar();
+}
+
+// Re-fit the month grid when the window size changes the row count or events per cell.
+window.addEventListener('resize',()=>{
+ clearTimeout(monthResizeTimer);
+ monthResizeTimer=setTimeout(()=>{
+  if(!current||viewMode!=='month'||!$('#calendar')||$('#calendar').closest('[hidden]'))return;
+  const l=monthGridLayout();
+  if(`${l.weeks}:${l.visibleCount}`!==lastMonthLayoutKey){renderMonthView();attachEventInteractions();}
+ },150);
+});
+
+// Desktop month grid runs through the following month. Rows stretch to fill the calendar column on
+// tall screens and keep a readable minimum height (the column scrolls) on shorter ones.
+function monthGridLayout(){
+ const first=new Date(month.getFullYear(),month.getMonth(),1);
+ const daysIn=offset=>new Date(month.getFullYear(),month.getMonth()+offset+1,0).getDate();
+ const extendedWeeks=Math.ceil((first.getDay()+daysIn(0)+daysIn(1))/7);
+ const fallback={weeks:6,extended:false,visibleCount:mobileCalendar.matches?2:3,rowMin:null};
+ if(!fillCalendar.matches)return fallback;
+ const section=document.querySelector('.calendar-section'),cal=$('#calendar');
+ if(!section||!cal)return fallback;
+ const secRect=section.getBoundingClientRect();
+ const calTop=cal.getBoundingClientRect().top+section.scrollTop;
+ const footer=section.querySelector('.calendar-footer');
+ const footerH=footer?footer.getBoundingClientRect().height+8:0;
+ const padBottom=parseFloat(getComputedStyle(section).paddingBottom)||0;
+ const available=secRect.top+section.clientHeight-calTop-footerH-padBottom-40;
+ const minRow=100;
+ const weeks=extendedWeeks,extended=true;
+ const rowH=Math.max(minRow,available/weeks);
+ const visibleCount=Math.min(8,Math.max(2,Math.floor((rowH-46)/24)));
+ return {weeks,extended,visibleCount,rowMin:minRow};
 }
 
 function renderWeekView(){

@@ -2299,3 +2299,31 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .workspace-invite-row select{width:auto;flex:1}
 #workspace-invite-url{margin-top:10px;font-size:12px}
 @media (max-width:560px){.workspace-member{flex-wrap:wrap}.workspace-member strong{flex-basis:calc(100% - 42px)}.workspace-invite-row,.workspace-rename{flex-direction:column;align-items:stretch}}
+/* Sidebar profile follows the calendar list instead of pinning to the bottom. */
+.sidebar-content>.sidebar-profile{margin-top:18px;padding-bottom:4px}
+
+/* Large screens: the workspace fills the viewport (minus the fixed footer); each column scrolls on its own. */
+@media(min-width:851px){
+ .workspace{height:calc(100dvh - 30px - env(safe-area-inset-bottom));min-height:0;overflow:hidden}
+ .workspace .sidebar{padding:0;min-height:0}
+ .workspace .sidebar-content{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:28px 20px 20px}
+ .workspace .main{display:flex;flex-direction:column;min-height:0;height:100%}
+ .workspace .workspace-body{flex:1;min-height:0}
+ .workspace .calendar-section{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-top:16px;padding-bottom:12px}
+ .workspace .calendar-section>*{flex-shrink:0}
+ .workspace #calendar{flex:1 0 auto;display:flex;flex-direction:column;min-height:0}
+ .workspace #calendar .month-grid{flex:1;grid-auto-rows:minmax(var(--month-row-min,96px),1fr)}
+ .workspace #calendar .day{min-height:0}
+ .workspace #calendar .week-grid,.workspace #calendar .day-view-container{flex:1}
+ .workspace .calendar-footer{margin-top:8px}
+ .workspace .right-panel{padding:0;min-height:0}
+ .workspace .right-panel-content{display:block;height:100%;overflow-y:auto;overscroll-behavior:contain;padding:18px 16px}
+ .workspace.right-collapsed .right-panel-content{display:none}
+}
+@media(min-width:1500px){.workspace .right-panel-content{padding:28px 24px}}
+
+/* Extended month view: the following month continues below without being dimmed. */
+.month-start-label{font-size:10px;font-weight:700;color:var(--green);margin-left:2px;white-space:nowrap}
+.month-grid.is-extended .day.month-first{box-shadow:inset 2px 0 0 var(--green)}
+.sidebar-profile>span:nth-child(2){min-width:0;white-space:nowrap;text-overflow:ellipsis}
+.sidebar-profile>span:nth-child(2) small{overflow:hidden;text-overflow:ellipsis}
