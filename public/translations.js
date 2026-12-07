@@ -1,3 +1,27 @@
+export const assigneeCopy = {
+ ko: {
+  assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
+  allDay: '하루 종일', loading: '멤버를 불러오는 중…', loadError: '멤버를 불러오지 못했어요.',
+  retry: '다시 시도', hiddenCalendar: '현재 캘린더를 선택하면 담당자별 일정을 볼 수 있어요.',
+  saved: '일정을 이동했어요.', conflict: '일정이 변경됐어요. 최신 일정을 확인해 주세요.',
+  invalid: '담당자는 이 캘린더의 멤버여야 합니다.',
+ },
+ en: {
+  assignee: 'Assignee', unassigned: 'Unassigned', toggle: 'By assignee', timeline: 'Schedule by assignee',
+  allDay: 'All day', loading: 'Loading members…', loadError: 'Could not load members.',
+  retry: 'Retry', hiddenCalendar: 'Select the current calendar to see its assignee schedule.',
+  saved: 'Event moved.', conflict: 'This event has changed. Check the latest details.',
+  invalid: 'The assignee must be a member of this calendar.',
+ },
+ ja: {
+  assignee: '担当者', unassigned: '未割り当て', toggle: '担当者別表示', timeline: '担当者別の予定',
+  allDay: '終日', loading: 'メンバーを読み込み中…', loadError: 'メンバーを読み込めませんでした。',
+  retry: '再試行', hiddenCalendar: '現在のカレンダーを選択すると、担当者別の予定を表示できます。',
+  saved: '予定を移動しました。', conflict: '予定が変更されました。最新の内容を確認してください。',
+  invalid: '担当者はこのカレンダーのメンバーである必要があります。',
+ },
+};
+
 // UI source translations only. Never run this over calendar names, event titles or notes.
 export const english = {
  "월간 일정": "Monthly event",

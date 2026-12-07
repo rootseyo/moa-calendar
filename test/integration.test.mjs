@@ -103,6 +103,60 @@ test('weekly generation creates the requested count and preserves time, colors, 
  assert.equal((await request(base,{cookie:user,method:'POST',data:{...event,color:'invalid'}})).status,400);
 });
 
+test('assignee changes are restricted to calendar members and synchronized with event versions',async(t)=>{
+ if(!dbAvailable){t.skip('Database unavailable');return;}
+ const owner=await login('Team owner');
+ const viewer=await login('Team viewer');
+ const outsider=await login('Other calendar member');
+ const calendar=(await request('/api/calendars',{cookie:owner,method:'POST',data:{name:'Team schedule'}})).data;
+ const destination=(await request('/api/calendars',{cookie:owner,method:'POST',data:{name:'Destination schedule'}})).data;
+ const base='/api/calendars/'+calendar.id;
+ const memberId=(await request('/api/me',{cookie:viewer})).data.user.id;
+ const outsiderId=(await request('/api/me',{cookie:outsider})).data.user.id;
+ const inviter=await request(base+'/invites',{cookie:owner,method:'POST',data:{role:'viewer'}});
+ assert.equal((await request('/api'+new URL(inviter.data.url).pathname,{cookie:viewer,method:'POST',data:{}})).status,200);
+ assert.equal((await request(base+'/members',{cookie:outsider})).status,403);
+ assert.ok((await request(base+'/members',{cookie:viewer})).data.some(member=>member.id===memberId));
+
+ const event={title:'Team shift',start:'2026-12-07T09:00',end:'2026-12-07T10:00',color:'sage',notes:''};
+ assert.equal((await request(base+'/events',{cookie:owner,method:'POST',data:{...event,assignee_id:outsiderId}})).status,400);
+ assert.equal((await request(base+'/events',{cookie:owner,method:'POST',data:{...event,assignee_id:memberId}})).status,200);
+ const read=async()=>(await request(base+'/events',{cookie:owner})).data[0];
+ const original=await read();
+ assert.equal(original.assignee_id,memberId);
+ const edit=(data,cookie=owner)=>request(base+'/events/'+original.id,{cookie,method:'PUT',data:{...event,...data}});
+ assert.equal((await edit({version:original.version,assignee_id:null},viewer)).status,403);
+ assert.equal((await edit({version:original.version,assignee_id:outsiderId})).status,400);
+ assert.equal((await edit({version:original.version,title:'Legacy edit'})).status,200);
+ const legacy=await read();
+ assert.equal(legacy.assignee_id,memberId);
+ assert.equal((await edit({version:original.version,assignee_id:null})).status,409);
+
+ const stream=invoke(base+'/stream',{cookie:viewer});
+ stream.start();
+ try{
+  await waitForChunk(stream.res);
+  stream.res.text='';
+  assert.equal((await edit({version:legacy.version,assignee_id:null})).status,200);
+  assert.match(await waitForChunk(stream.res),/event: change/);
+  const cleared=await read();
+  assert.equal(cleared.assignee_id,null);
+  assert.equal(cleared.version,legacy.version+1);
+  assert.equal((await edit({version:cleared.version,assignee_id:memberId})).status,200);
+ }finally{
+  stream.req.emit('close');
+ }
+ const assigned=await read();
+ assert.equal((await edit({version:assigned.version,calendar_id:destination.id,assignee_id:memberId})).status,400);
+ assert.equal((await request(base+'/members',{cookie:owner,method:'DELETE',data:{user_id:memberId}})).status,200);
+ const afterRemoval=await read();
+ assert.equal(afterRemoval.assignee_id,null);
+ assert.equal(afterRemoval.version,assigned.version+1);
+ assert.equal((await edit({version:assigned.version})).status,409);
+ assert.equal((await edit({version:afterRemoval.version,calendar_id:destination.id})).status,200);
+ assert.equal((await request('/api/calendars/'+destination.id+'/events',{cookie:owner})).data[0].assignee_id,null);
+});
+
 test('all-day events persist exclusive date ranges, preserve the flag on older updates, and validate input',async(t)=>{
  if(!dbAvailable){if(t?.skip)t.skip('Database unavailable');return;}
  const user=await login('하루종일사용자');
