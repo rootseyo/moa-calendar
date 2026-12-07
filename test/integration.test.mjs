@@ -542,3 +542,34 @@ test('two-way iCloud moves durably retry destination sync and never re-delete th
   assert.equal((await request(`/api/calendars/${source.id}/events`,{cookie})).data.length,0);
  }finally{globalThis.fetch=originalFetch;}
 });
+
+test('workspace API: personal workspace by default, team invites, roles, guest limits and removal',async(t)=>{
+ if(!dbAvailable){if(t?.skip)t.skip('Database unavailable');return;}
+ const admin=await login('워크스페이스관리자'),member=await login('워크스페이스멤버');
+ const personal=(await request('/api/workspaces',{cookie:admin})).data;
+ assert.equal(personal.length,1);assert.equal(personal[0].kind,'personal');assert.equal(personal[0].role,'admin');
+ const solo=await request('/api/calendars',{cookie:admin,method:'POST',data:{name:'개인 캘린더'}});
+ assert.equal(solo.status,201);assert.equal(solo.data.workspace_id,personal[0].id);
+ assert.equal((await request(`/api/workspaces/${personal[0].id}/invites`,{cookie:admin,method:'POST',data:{role:'member'}})).status,400);
+
+ const team=(await request('/api/workspaces',{cookie:admin,method:'POST',data:{name:'Acme Salon'}})).data;
+ assert.equal(team.role,'admin');
+ const invite=await request(`/api/workspaces/${team.id}/invites`,{cookie:admin,method:'POST',data:{role:'guest'}});
+ assert.equal(invite.status,201);assert.match(invite.data.url,/\/invite\/workspace\//);
+ assert.equal((await request(`/api/workspace-invites/${invite.data.token}`,{cookie:member,method:'POST',data:{}})).data.id,team.id);
+ const memberId=(await request('/api/me',{cookie:member})).data.user.id;
+
+ assert.equal((await request('/api/calendars',{cookie:member,method:'POST',data:{name:'게스트 캘린더',workspace_id:team.id}})).status,403);
+ assert.equal((await request(`/api/workspaces/${team.id}/invites`,{cookie:member,method:'POST',data:{role:'member'}})).status,403);
+ assert.equal((await request(`/api/workspaces/${team.id}/members/${encodeURIComponent(memberId)}`,{cookie:admin,method:'PATCH',data:{role:'member'}})).status,200);
+ const teamCal=await request('/api/calendars',{cookie:member,method:'POST',data:{name:'팀 캘린더',workspace_id:team.id}});
+ assert.equal(teamCal.status,201);assert.equal(teamCal.data.workspace_id,team.id);
+
+ const detail=(await request(`/api/workspaces/${team.id}`,{cookie:admin})).data;
+ assert.deepEqual(detail.members.map(m=>m.role),['admin','member']);assert.equal(detail.invites.length,1);
+ const adminId=detail.members[0].id;
+ assert.equal((await request(`/api/workspaces/${team.id}/members/${encodeURIComponent(adminId)}`,{cookie:admin,method:'PATCH',data:{role:'member'}})).status,400);
+ // The member owns a calendar in the workspace, so removal is refused until ownership moves.
+ assert.equal((await request(`/api/workspaces/${team.id}/members/${encodeURIComponent(memberId)}`,{cookie:admin,method:'DELETE'})).status,409);
+ assert.equal((await request(`/api/workspaces/${team.id}`,{cookie:await login('외부인')})).status,403);
+});

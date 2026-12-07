@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { releaseUserWorkspaces } from './workspaces.mjs';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -195,6 +196,7 @@ export async function deleteUserAccount({ transaction, clients, broadcast, userI
     const memberships = (await client.query('SELECT calendar_id FROM members WHERE user_id = $1', [userId])).rows;
     for (const m of memberships) affectedCalendars.add(m.calendar_id);
 
+    await releaseUserWorkspaces(client, userId);
     await client.query('DELETE FROM users WHERE id = $1', [userId]);
   });
 

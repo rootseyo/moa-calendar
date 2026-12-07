@@ -37,6 +37,7 @@ import {
   syncTodoEventCard
 } from './messages-and-tasks.mjs';
 import { formatIcsCalendar } from './ical.mjs';
+import { listWorkspaces, createWorkspace, getWorkspace, renameWorkspace, createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite, updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor } from './workspaces.mjs';
 import {
   getVapidPublicKey,
   savePushSubscription,
@@ -1346,6 +1347,21 @@ async function handleRequest(req,res){
   return json({ ok: true, eventId: newEventId });
  }
 
+ if(p==='/api/workspaces'&&req.method==='GET')return json(await listWorkspaces({all,userId:user.id}));
+ if(p==='/api/workspaces'&&req.method==='POST'){const b=await body(req);return json(await createWorkspace({transaction,userId:user.id,name:b.name}),201);}
+ const workspaceInviteJoin=p.match(/^\/api\/workspace-invites\/([A-Za-z0-9_-]+)$/);
+ if(workspaceInviteJoin&&req.method==='POST')return json(await acceptWorkspaceInvite({transaction,userId:user.id,token:workspaceInviteJoin[1]}));
+ const workspaceRoute=p.match(/^\/api\/workspaces\/([\w-]+)(?:\/(members|invites)(?:\/([^/]{1,300}))?)?$/);
+ if(workspaceRoute){
+  const [,workspaceId,section,rawTarget]=workspaceRoute;let targetId=rawTarget;if(rawTarget){try{targetId=decodeURIComponent(rawTarget);}catch{fail(400,'잘못된 요청입니다.');}}
+  if(!section&&req.method==='GET')return json(await getWorkspace({one,all,userId:user.id,workspaceId}));
+  if(!section&&req.method==='PATCH'){const b=await body(req);return json(await renameWorkspace({transaction,actorId:user.id,workspaceId,name:b.name}));}
+  if(section==='invites'&&!targetId&&req.method==='POST'){const b=await body(req);const invite=await createWorkspaceInvite({transaction,actorId:user.id,workspaceId,role:b.role});return json({...invite,url:`${origin}/invite/workspace/${invite.token}`},201);}
+  if(section==='invites'&&targetId&&req.method==='DELETE')return json(await revokeWorkspaceInvite({transaction,actorId:user.id,workspaceId,inviteId:targetId}));
+  if(section==='members'&&targetId&&req.method==='PATCH'){const b=await body(req);return json(await updateWorkspaceMemberRole({transaction,actorId:user.id,workspaceId,targetUserId:targetId,role:b.role}));}
+  if(section==='members'&&targetId&&req.method==='DELETE'){const result=await removeWorkspaceMember({transaction,actorId:user.id,workspaceId,targetUserId:targetId});for(const c of clients.values())if(c.user.id===targetId&&result.calendars.includes(c.calendar)){c.res.write('event: session-ended\ndata: {}\n\n');c.res.end();}for(const calendarId of result.calendars){broadcast(calendarId,'presence');broadcast(calendarId,'members');}return json({ok:true});}
+  fail(404,'경로를 찾을 수 없습니다.');
+ }
  if(p==='/api/calendars' && req.method==='GET')return json(await all("SELECT c.*,m.role,c.source_provider='google' AS is_google,(c.source_provider='icloud' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id)) AS is_icloud,(m.role='viewer' OR c.source_provider='google' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id AND (ec.is_read_only OR ec.sync_direction='read_only'))) AS read_only FROM calendars c JOIN members m ON m.calendar_id=c.id LEFT JOIN calendar_order o ON o.calendar_id=c.id AND o.user_id=m.user_id WHERE m.user_id=$1 AND c.status='ACTIVE' ORDER BY o.sort_order NULLS LAST,c.created_at,c.id",user.id));
  if(p==='/api/calendars/order'&&req.method==='PUT'){
   const b=await body(req),ids=b.calendarIds;
@@ -1357,7 +1373,7 @@ async function handleRequest(req,res){
    for(const [index,id]of ids.entries())await client.query('INSERT INTO calendar_order(user_id,calendar_id,sort_order) VALUES($1,$2,$3) ON CONFLICT(user_id,calendar_id) DO UPDATE SET sort_order=EXCLUDED.sort_order',[user.id,id,index]);
   });return json({ok:true});
  }
- if(p==='/api/calendars' && req.method==='POST'){const b=await body(req);if(!validText(b.name,50))fail(400,'캘린더 이름을 입력해 주세요.');let slug=typeof b.slug==='string'?b.slug.trim().toLowerCase():'';if(slug){if(!/^[a-z0-9_-]{2,50}$/.test(slug))fail(400,'캘린더 주소는 2~50자의 영문 소문자, 숫자, 하이픈, 밑줄만 가능합니다.');if(['api','auth','invite','admin','en','ko','ja','settings','app.js','style.css'].includes(slug))fail(400,'사용할 수 없는 주소입니다.');const exists=await one('SELECT id FROM calendars WHERE slug=$1',slug);if(exists)fail(409,'이미 사용 중인 캘린더 주소입니다.');}else slug=randomBytes(4).toString('hex');const id=randomUUID();await transaction(async client=>{await client.query('INSERT INTO calendars(id,name,owner,slug) VALUES($1,$2,$3,$4)',[id,b.name.trim(),user.id,slug]);await client.query('INSERT INTO members VALUES($1,$2,$3)',[id,user.id,'owner']);});return json({id,slug},201);}
+ if(p==='/api/calendars' && req.method==='POST'){const b=await body(req);if(!validText(b.name,50))fail(400,'캘린더 이름을 입력해 주세요.');let slug=typeof b.slug==='string'?b.slug.trim().toLowerCase():'';if(slug){if(!/^[a-z0-9_-]{2,50}$/.test(slug))fail(400,'캘린더 주소는 2~50자의 영문 소문자, 숫자, 하이픈, 밑줄만 가능합니다.');if(['api','auth','invite','admin','en','ko','ja','settings','app.js','style.css'].includes(slug))fail(400,'사용할 수 없는 주소입니다.');const exists=await one('SELECT id FROM calendars WHERE slug=$1',slug);if(exists)fail(409,'이미 사용 중인 캘린더 주소입니다.');}else slug=randomBytes(4).toString('hex');const id=randomUUID();const requestedWorkspace=typeof b.workspace_id==='string'&&b.workspace_id?b.workspace_id:null;const workspaceId=await transaction(async client=>{const workspaceId=await calendarWorkspaceFor({client,userId:user.id,workspaceId:requestedWorkspace});await client.query('INSERT INTO calendars(id,name,owner,slug,workspace_id) VALUES($1,$2,$3,$4,$5)',[id,b.name.trim(),user.id,slug,workspaceId]);await client.query('INSERT INTO members VALUES($1,$2,$3)',[id,user.id,'owner']);return workspaceId;});return json({id,slug,workspace_id:workspaceId},201);}
  const join=p.match(/^\/api\/invite\/([A-Za-z0-9_-]+)$/);
  if(join && req.method==='POST'){
  const result=await transaction(async client=>{

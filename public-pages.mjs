@@ -67,7 +67,7 @@ export function servePublicPage(req, res, pathname, appOrigin, metaOverride = nu
  const routeLocale=pathname.match(/^\/(en|ko|ja)\/$/)?.[1];
  const language=routeLocale || req.headers?.cookie?.match(/(?:^|;\s*)moa_language=(en|ja|ko)(?:;|$)/)?.[1] || 'en';
  const isHome=pathname==='/'||Boolean(routeLocale);
- const isAppRoute = isHome || /^\/settings(?:\/(?:calendars(?:\/[a-zA-Z0-9_-]{2,50})?|icloud|google|migrate|account|preferences|sessions|shares))?\/?$/.test(pathname) || /^\/[a-zA-Z0-9_-]{2,50}\/?$/.test(pathname) || /^\/invite\/[a-zA-Z0-9_-]+\/?$/.test(pathname);
+ const isAppRoute = isHome || /^\/settings(?:\/(?:calendars(?:\/[a-zA-Z0-9_-]{2,50})?|icloud|google|migrate|account|preferences|sessions|shares|workspaces))?\/?$/.test(pathname) || /^\/[a-zA-Z0-9_-]{2,50}\/?$/.test(pathname) || /^\/invite\/(?:workspace\/)?[a-zA-Z0-9_-]+\/?$/.test(pathname);
  if (!isAppRoute) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   return send('text/plain; charset=utf-8', '페이지를 찾을 수 없습니다.', 'no-store', 404);

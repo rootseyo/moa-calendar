@@ -2281,3 +2281,21 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .wiki-post-list a{display:flex;justify-content:space-between;gap:12px;padding:12px 8px;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
 .wiki-post-list a:is(:hover,[aria-current=page]){background:var(--surface-subtle);color:var(--green)}
 .wiki-post-list time{flex-shrink:0;font-size:.85rem;color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* Workspace settings */
+.workspace-select-label{margin-top:0}
+.workspace-card h3{margin-top:22px}
+.workspace-rename{display:flex;align-items:flex-end;gap:10px}
+.workspace-rename label{flex:1;min-width:0;margin-bottom:0}
+.workspace-member-list,.workspace-invite-list{list-style:none;margin:0;padding:0}
+.workspace-member,.workspace-invite{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);min-width:0}
+.workspace-member strong{flex:1;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-member strong small{color:var(--muted);font-weight:400}
+.workspace-member select{width:auto;padding:7px 26px 7px 9px;font-size:12px}
+.workspace-member .secondary,.workspace-invite .secondary{padding:7px 12px;font-size:12px}
+.workspace-invite small{flex:1;color:var(--muted);font-size:12px}
+.workspace-role-pill{font-size:11px;color:var(--green);background:color-mix(in srgb,var(--green) 12%,var(--surface));padding:3px 8px;border-radius:12px;white-space:nowrap}
+.workspace-invite-row{display:flex;gap:10px}
+.workspace-invite-row select{width:auto;flex:1}
+#workspace-invite-url{margin-top:10px;font-size:12px}
+@media (max-width:560px){.workspace-member{flex-wrap:wrap}.workspace-member strong{flex-basis:calc(100% - 42px)}.workspace-invite-row,.workspace-rename{flex-direction:column;align-items:stretch}}

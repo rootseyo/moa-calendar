@@ -1,12 +1,12 @@
-import { createWiki } from './wiki.js?v=20261128-wiki-posts-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261128-wiki-posts-v1';
-import { english, assigneeCopy } from './translations.js?v=20261207-assignee-lanes';
+import { createWiki } from './wiki.js?v=20261207-workspaces-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261207-workspaces-v1';
+import { english, assigneeCopy } from './translations.js?v=20261207-workspaces-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261128-wiki-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261128-wiki-posts-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261207-workspaces-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261124-phase2-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261128-wiki-v1';
 const $ = s=>document.querySelector(s);
@@ -350,7 +350,14 @@ async function boot(){
   sandboxMode=false;
   sandboxStore=null;
   try{localStorage.setItem('moa_cached_me',JSON.stringify(me));}catch{}
-  if(location.pathname.startsWith('/invite/')){
+  if(location.pathname.startsWith('/invite/workspace/')){
+   try{
+    const result=await api(`/api/workspace-invites/${location.pathname.split('/')[3]}`,'POST',{});
+    selectedWorkspaceId=result.id;
+    history.replaceState({},'','/settings/workspaces');
+    toast('워크스페이스에 참여했어요.');
+   }catch(e){renderLogin(e.message,true);return;}
+  }else if(location.pathname.startsWith('/invite/')){
    try{
     const result=await api(`/api/invite/${location.pathname.split('/')[2]}`,'POST',{});
     sessionStorage.setItem('calendar',result.id);
@@ -693,6 +700,7 @@ const settingsSections={
  account:{title:'계정 및 프로필',description:'함께하는 사람들에게 보이는 내 이름과 연결된 계정을 관리하세요.'},
  preferences:{title:'언어 및 지역',description:'익숙한 언어와 지역으로 캘린더를 사용하세요.'},
  sessions:{title:'함께 보는 세션',description:'현재 캘린더에 접속 중인 기기와 참여자를 확인하세요.'},
+ workspaces:{title:'워크스페이스 관리',description:'팀 멤버를 초대하고 관리자 · 멤버 · 게스트 역할을 관리하세요.'},
  calendar:{title:'캘린더 상세 설정',description:'캘린더 이름, 색상과 참여 권한을 관리하세요.'}
 };
 let settingsReturnPath='/';
@@ -771,6 +779,7 @@ function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
  }
  if(section==='google')prepareGoogleImport();
  if(section==='migrate')loadMigrationSources();
+ if(section==='workspaces')loadWorkspaceSettings();
  if(section==='preferences'){updatePushSettingsUI();updateWeatherSettingsUI();}
  window.scrollTo(0,0);
  $('#settings-page-title').focus({preventScroll:true});
@@ -3327,12 +3336,96 @@ $('#delete-event').onclick=()=>{
  if(editing)deleteEventById(editing);
 };
 
+// Workspace settings: list, members, roles and invite links.
+const WORKSPACE_ROLE_LABELS={admin:'관리자',member:'멤버',guest:'게스트'};
+let workspaces=[],selectedWorkspaceId='';
+const workspaceRoleOptions=selected=>Object.entries(WORKSPACE_ROLE_LABELS).map(([value,label])=>`<option value="${value}" ${value===selected?'selected':''}>${esc(tr(label))}</option>`).join('');
+async function loadWorkspaceSettings(){
+ const detail=$('#workspace-detail');
+ try{workspaces=await api('/api/workspaces');}
+ catch(e){detail.innerHTML=`<p class="form-error">${esc(e.message)}</p>`;return;}
+ if(!workspaces.some(w=>w.id===selectedWorkspaceId))selectedWorkspaceId=(workspaces.find(w=>w.kind==='team')||workspaces[0])?.id||'';
+ $('#workspace-select').innerHTML=workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===selectedWorkspaceId?'selected':''}>${esc(w.kind==='personal'?tr('개인 워크스페이스'):w.name)}</option>`).join('');
+ await renderWorkspaceDetail();
+}
+async function renderWorkspaceDetail(){
+ const detail=$('#workspace-detail');
+ if(!selectedWorkspaceId){detail.innerHTML='';return;}
+ let data;
+ try{data=await api(`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}`);}
+ catch(e){detail.innerHTML=`<p class="form-error">${esc(e.message)}</p>`;return;}
+ const {workspace,role,members,invites}=data;
+ const isAdmin=role==='admin'&&workspace.kind==='team';
+ const summary=workspaces.find(w=>w.id===workspace.id);
+ const adminCount=members.filter(m=>m.role==='admin').length;
+ const memberRows=members.map(m=>{
+  const self=m.id===me.user.id;
+  const roleCell=isAdmin?`<select data-workspace-role="${esc(m.id)}" aria-label="${esc(tr('역할 변경'))}">${workspaceRoleOptions(m.role)}</select>`:`<span class="workspace-role-pill">${esc(tr(WORKSPACE_ROLE_LABELS[m.role]))}</span>`;
+  const action=workspace.kind!=='team'||(self&&m.role==='admin'&&adminCount<=1)?'':self?`<button type="button" class="secondary" data-workspace-leave>${esc(tr('나가기'))}</button>`:isAdmin?`<button type="button" class="secondary" data-workspace-remove="${esc(m.id)}">${esc(tr('내보내기'))}</button>`:'';
+  return `<li class="workspace-member"><span class="avatar">${esc(m.name.slice(0,1))}</span><strong>${esc(m.name)}${self?` <small>${esc(tr('(나)'))}</small>`:''}</strong>${roleCell}${action}</li>`;
+ }).join('');
+ const inviteRows=invites.map(i=>`<li class="workspace-invite"><span class="workspace-role-pill">${esc(tr(WORKSPACE_ROLE_LABELS[i.role]))}</span><small>${esc(tr('만료'))} ${esc(new Date(Number(i.expires)).toLocaleDateString(locale==='en'?'en-US':locale==='ja'?'ja-JP':'ko-KR'))}</small><button type="button" class="secondary" data-workspace-revoke="${esc(i.id)}">${esc(tr('초대 취소'))}</button></li>`).join('');
+ detail.innerHTML=`${workspace.kind==='personal'?`<p class="settings-card-description">${esc(tr('개인 워크스페이스에는 내가 만든 캘린더가 들어 있어요. 팀과 함께 쓰려면 새 팀 워크스페이스를 만드세요.'))}</p>`:''}
+  ${isAdmin?`<form id="workspace-rename-form" class="workspace-rename"><label>${esc(tr('워크스페이스 이름'))}<input id="workspace-rename-input" maxlength="80" required value="${esc(workspace.name)}"></label><button type="submit" class="secondary">${esc(tr('저장'))}</button></form>`:''}
+  <p class="settings-card-description">${esc(tr('내 역할'))}: ${esc(tr(WORKSPACE_ROLE_LABELS[role]))} · ${esc(tr('워크스페이스 캘린더'))} ${summary?.calendar_count??0}</p>
+  <h3>${esc(tr('워크스페이스 멤버'))}</h3><ul class="workspace-member-list">${memberRows}</ul>
+  ${isAdmin?`<h3>${esc(tr('멤버 초대'))}</h3><p class="settings-card-description">${esc(tr('게스트는 공유받은 캘린더만 볼 수 있고 워크스페이스에 캘린더를 만들 수 없어요.'))}</p><div class="workspace-invite-row"><select id="workspace-invite-role" aria-label="${esc(tr('초대할 역할'))}">${workspaceRoleOptions('member')}</select><button type="button" class="primary" id="workspace-invite-btn">${esc(tr('초대 링크 만들기'))}</button></div><input id="workspace-invite-url" readonly hidden aria-label="${esc(tr('초대 링크'))}">${inviteRows?`<ul class="workspace-invite-list">${inviteRows}</ul>`:''}`:''}
+  <p id="workspace-error" class="form-error" role="alert"></p>`;
+}
+async function workspaceAction(work,message){
+ try{await work();if(message)toast(tr(message));await loadWorkspaceSettings();}
+ catch(e){const el=$('#workspace-error');if(el)el.textContent=e.message;else toast(e.message);}
+}
+$('#workspace-select').onchange=e=>{selectedWorkspaceId=e.target.value;renderWorkspaceDetail();};
+$('#workspace-create-form').onsubmit=async e=>{
+ e.preventDefault();
+ $('#workspace-create-error').textContent='';
+ try{
+  const created=await api('/api/workspaces','POST',{name:$('#workspace-name-input').value});
+  selectedWorkspaceId=created.id;e.target.reset();toast(tr('워크스페이스를 만들었어요.'));await loadWorkspaceSettings();
+ }catch(err){$('#workspace-create-error').textContent=err.message;}
+};
+$('#workspace-detail').addEventListener('submit',e=>{
+ if(e.target.id!=='workspace-rename-form')return;
+ e.preventDefault();
+ workspaceAction(()=>api(`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}`,'PATCH',{name:$('#workspace-rename-input').value}),'워크스페이스 이름을 저장했어요.');
+});
+$('#workspace-detail').addEventListener('change',e=>{
+ const select=e.target.closest('[data-workspace-role]');
+ if(!select)return;
+ workspaceAction(()=>api(`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}/members/${encodeURIComponent(select.dataset.workspaceRole)}`,'PATCH',{role:select.value}),'역할을 변경했어요.');
+});
+$('#workspace-detail').addEventListener('click',async e=>{
+ const base=`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}`;
+ const remove=e.target.closest('[data-workspace-remove]');
+ if(remove){if(!confirm(tr('이 멤버를 워크스페이스에서 내보낼까요? 워크스페이스 캘린더의 참여도 함께 해제됩니다.')))return;workspaceAction(()=>api(`${base}/members/${encodeURIComponent(remove.dataset.workspaceRemove)}`,'DELETE'),'멤버를 내보냈어요.');return;}
+ if(e.target.closest('[data-workspace-leave]')){if(!confirm(tr('이 워크스페이스에서 나갈까요? 워크스페이스 캘린더의 참여도 함께 해제됩니다.')))return;workspaceAction(async()=>{await api(`${base}/members/${encodeURIComponent(me.user.id)}`,'DELETE');selectedWorkspaceId='';calendars=await api('/api/calendars');},'워크스페이스에서 나갔어요.');return;}
+ const revoke=e.target.closest('[data-workspace-revoke]');
+ if(revoke){workspaceAction(()=>api(`${base}/invites/${encodeURIComponent(revoke.dataset.workspaceRevoke)}`,'DELETE'),'초대를 취소했어요.');return;}
+ if(e.target.closest('#workspace-invite-btn')){
+  try{
+   const invite=await api(`${base}/invites`,'POST',{role:$('#workspace-invite-role').value});
+   await renderWorkspaceDetail();
+   const input=$('#workspace-invite-url');input.hidden=false;input.value=invite.url;input.select();
+   try{await navigator.clipboard.writeText(invite.url);toast(tr('초대 링크를 복사했어요.'));}catch{toast(tr('초대 링크를 만들었어요.'));}
+  }catch(err){$('#workspace-error').textContent=err.message;}
+ }
+});
+async function refreshCreateWorkspaceOptions(){
+ const wrap=$('#create-workspace-wrap');
+ try{workspaces=await api('/api/workspaces');}catch{wrap.hidden=true;return;}
+ const choices=workspaces.filter(w=>w.kind==='personal'||w.role!=='guest');
+ wrap.hidden=!choices.some(w=>w.kind==='team');
+ $('#create-workspace-select').innerHTML=choices.map(w=>`<option value="${w.kind==='personal'?'':esc(w.id)}">${esc(w.kind==='personal'?tr('개인 워크스페이스'):w.name)}</option>`).join('');
+}
+new MutationObserver(()=>{if($('#create-dialog').open&&!sandboxMode)refreshCreateWorkspaceOptions();}).observe($('#create-dialog'),{attributes:true,attributeFilter:['open']});
 $('#create-form').onsubmit=async e=>{
  e.preventDefault();
  const fd=new FormData(e.currentTarget);
  const name=fd.get('name'),slug=fd.get('slug');
  try{
-  const c=await api('/api/calendars','POST',{name,...(slug?{slug}:{})});
+  const workspaceId=$('#create-workspace-wrap').hidden?'':fd.get('workspace_id');
+  const c=await api('/api/calendars','POST',{name,...(slug?{slug}:{}),...(workspaceId?{workspace_id:workspaceId}:{})});
   $('#create-dialog').close();
   e.target.reset();
   calendars=await api('/api/calendars');

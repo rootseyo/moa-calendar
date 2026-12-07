@@ -1,4 +1,4 @@
-import { japanese } from './japanese.js?v=20261128-wiki-posts-v1';
+import { japanese } from './japanese.js?v=20261207-workspaces-v1';
 export const assigneeCopy = {
  ko: {
   assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
@@ -894,6 +894,49 @@ Object.assign(english, {
  "새 카드를 추가했어요.": "Card added.",
  "카드를 수정했어요.": "Card updated.",
  "카드를 삭제했어요.": "Card deleted."
+});
+Object.assign(english, {
+ // Workspaces
+ "워크스페이스": "Workspace",
+ "워크스페이스 관리": "Workspace settings",
+ "워크스페이스 선택": "Choose workspace",
+ "새 팀 워크스페이스": "New team workspace",
+ "회사나 팀 단위로 멤버를 초대하고 관리자 · 멤버 · 게스트 역할을 나눠 관리하세요.": "Invite people as a company or team and give them admin, member or guest roles.",
+ "팀 멤버를 초대하고 관리자 · 멤버 · 게스트 역할을 관리하세요.": "Invite team members and manage admin, member and guest roles.",
+ "워크스페이스 이름": "Workspace name",
+ "워크스페이스 만들기": "Create workspace",
+ "멤버": "Member",
+ "게스트": "Guest",
+ "개인 워크스페이스": "Personal workspace",
+ "역할 변경": "Change role",
+ "나가기": "Leave",
+ "초대 취소": "Revoke invite",
+ "개인 워크스페이스에는 내가 만든 캘린더가 들어 있어요. 팀과 함께 쓰려면 새 팀 워크스페이스를 만드세요.": "Your personal workspace holds the calendars you created. To work with a team, create a new team workspace.",
+ "내 역할": "Your role",
+ "워크스페이스 멤버": "Workspace members",
+ "멤버 초대": "Invite members",
+ "게스트는 공유받은 캘린더만 볼 수 있고 워크스페이스에 캘린더를 만들 수 없어요.": "Guests only see calendars shared with them and cannot create calendars in the workspace.",
+ "초대할 역할": "Role to invite as",
+ "초대 링크를 만들었어요.": "Invite link created.",
+ "워크스페이스를 만들었어요.": "Workspace created.",
+ "워크스페이스 이름을 저장했어요.": "Workspace name saved.",
+ "역할을 변경했어요.": "Role updated.",
+ "이 멤버를 워크스페이스에서 내보낼까요? 워크스페이스 캘린더의 참여도 함께 해제됩니다.": "Remove this member from the workspace? Their access to workspace calendars will also end.",
+ "멤버를 내보냈어요.": "Member removed.",
+ "이 워크스페이스에서 나갈까요? 워크스페이스 캘린더의 참여도 함께 해제됩니다.": "Leave this workspace? Your access to workspace calendars will also end.",
+ "워크스페이스에서 나갔어요.": "You left the workspace.",
+ "워크스페이스에 참여했어요.": "You joined the workspace.",
+ "워크스페이스 이름은 1~80자로 입력해 주세요.": "Workspace name must be 1–80 characters.",
+ "이 워크스페이스에 접근할 권한이 없습니다.": "You do not have access to this workspace.",
+ "워크스페이스 관리자만 사용할 수 있는 기능입니다.": "Only workspace administrators can do this.",
+ "개인 워크스페이스에는 멤버를 초대할 수 없습니다.": "You cannot invite members to a personal workspace.",
+ "올바른 역할을 선택해 주세요.": "Choose a valid role.",
+ "워크스페이스 멤버가 아닙니다.": "This person is not a workspace member.",
+ "워크스페이스에는 관리자가 한 명 이상 있어야 합니다.": "A workspace needs at least one administrator.",
+ "개인 워크스페이스에서는 나갈 수 없습니다.": "You cannot leave your personal workspace.",
+ "이 워크스페이스에서 관리 중인 캘린더가 있습니다. 먼저 다른 사람을 캘린더 관리자로 지정해 주세요.": "This person administers calendars in this workspace. Make someone else the calendar administrator first.",
+ "게스트는 워크스페이스에 캘린더를 만들 수 없습니다.": "Guests cannot create calendars in a workspace.",
+ "워크스페이스 캘린더": "Workspace calendars"
 });
 const sourceOnly=[
  ['<label>제목<input','<label>Title<input'], ['<label>캘린더<select','<label>Calendar<select'],
