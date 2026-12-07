@@ -22,7 +22,7 @@ import {
 } from '../messages-and-tasks.mjs';
 import { translateSource } from '../public/translations.js';
 
-test('Direct Messages (쪽지함) & Task Board full PostgreSQL lifecycle (PGlite migrations 001..035)', async () => {
+test('Direct Messages (쪽지함) & Task Board full PostgreSQL lifecycle (PGlite migrations 001..038)', async () => {
   const pg = new PGlite();
   try {
     const dbDir = new URL('../db/', import.meta.url);

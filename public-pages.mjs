@@ -1,5 +1,5 @@
 import { translateSource } from './public/translations.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 
 const assets = new Map([
  ['/theme.js', 'text/javascript; charset=utf-8'],
@@ -32,6 +32,8 @@ const assets = new Map([
  ...['favicon-32.png', 'favicon-48.png', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'].map(name => [`/icons/${name}`, 'image/png']),
 ]);
 const escapeHTML = value => value.replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+// The home page content changes when index.html or the landing script changes; tell crawlers when that was.
+const siteLastModified = () => new Date(Math.max(...['/index.html', '/app.js'].map(path => statSync(new URL(`./public${path}`, import.meta.url)).mtimeMs))).toISOString().slice(0, 10);
 const publicFile = path => readFileSync(new URL(`./public${path}`, import.meta.url));
 
 // Public resources do not depend on a login session or database connection.
@@ -61,7 +63,8 @@ export function servePublicPage(req, res, pathname, appOrigin, metaOverride = nu
  }
  if (pathname === '/sitemap.xml') {
   const languageLinks=`<xhtml:link rel="alternate" hreflang="ja" href="${escapeHTML(origin)}/ja/"/><xhtml:link rel="alternate" hreflang="ko" href="${escapeHTML(origin)}/ko/"/><xhtml:link rel="alternate" hreflang="en" href="${escapeHTML(origin)}/en/"/><xhtml:link rel="alternate" hreflang="x-default" href="${escapeHTML(origin)}/"/>`;
-  return send('application/xml; charset=utf-8', `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${['/','/ko/','/en/','/ja/'].map(path=>`<url><loc>${escapeHTML(origin+path)}</loc>${languageLinks}</url>`).join('')}</urlset>`, 'public, max-age=3600');
+  const lastmod=siteLastModified();
+  return send('application/xml; charset=utf-8', `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${['/','/ko/','/en/','/ja/'].map(path=>`<url><loc>${escapeHTML(origin+path)}</loc><lastmod>${lastmod}</lastmod>${languageLinks}</url>`).join('')}</urlset>`, 'public, max-age=3600');
  }
  if (pathname.startsWith('/api/') || pathname.startsWith('/auth/')) return false;
  const routeLocale=pathname.match(/^\/(en|ko|ja)\/$/)?.[1];

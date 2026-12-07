@@ -1,6 +1,6 @@
 // Frontend module for Direct Messages (쪽지함) and Task Board (pick-and-move + pointer drag-and-drop)
 
-import { EVENT_COLORS } from './event-utils.js?v=20261207-workspaces-v1';
+import { EVENT_COLORS } from './event-utils.js?v=20261207-todo-v1';
 
 export const TASK_COLUMNS = [
   { id: 'todo', ko: '할 일', en: 'To Do' },
@@ -131,7 +131,10 @@ export function createBoardAndInboxController({
   onWikiOpen = () => {},
   openTaskLink = () => {},
 }) {
-  let workspaceMode = 'calendar'; // 'calendar' | 'board'
+  let workspaceMode = 'calendar'; // 'calendar' | 'board' | 'todo' | 'wiki'
+  let todoSort = (() => { try { return localStorage.getItem('moa_todo_sort') === 'person' ? 'person' : 'date'; } catch { return 'date'; } })();
+  let todoTab = 'open'; // 'open' | 'done'
+  let todoSearch = '';
   let boardCards = [];
   let boardMembers = [];
   let boardReadOnly = false;
@@ -202,15 +205,16 @@ export function createBoardAndInboxController({
   }
 
   async function setWorkspaceMode(mode) {
-    workspaceMode = ['board', 'wiki'].includes(mode) ? mode : 'calendar';
+    workspaceMode = ['board', 'todo', 'wiki'].includes(mode) ? mode : 'calendar';
     syncWorkspaceModeUI();
-    if (workspaceMode === 'board') {
+    if (workspaceMode === 'board' || workspaceMode === 'todo') {
       await loadTaskBoard();
     }
   }
 
   function syncWorkspaceModeUI() {
-    const isBoard = workspaceMode === 'board';
+    // The To Do List shares the Task Board's container and cards; only the rendering differs.
+    const isBoard = workspaceMode === 'board' || workspaceMode === 'todo';
     const root = $('#workspace-root');
     if (root) root.dataset.workspaceMode = workspaceMode;
 
@@ -318,6 +322,256 @@ export function createBoardAndInboxController({
   }
 
   function renderTaskBoard() {
+    if (workspaceMode === 'todo') renderTodoList();
+    else renderBoardColumns();
+  }
+
+  // ==========================================
+  // To Do List: who does what by when, as one plain list.
+  // Open items and completed items live in separate tabs; completed items are grouped by month.
+  // ==========================================
+  function todoCompare(a, b) {
+    const byDate = (a.due_date || '9999-99-99').localeCompare(b.due_date || '9999-99-99');
+    if (todoSort === 'person') {
+      const an = a.assignee_name || '', bn = b.assignee_name || '';
+      if (!an !== !bn) return an ? -1 : 1;
+      const byName = an.localeCompare(bn, getLocale());
+      if (byName) return byName;
+    }
+    return byDate || (a.task_no ?? 0) - (b.task_no ?? 0);
+  }
+
+  const pad2 = n => String(n).padStart(2, '0');
+  const monthKeyOf = date => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
+
+  // When a card was finished; older data without a timestamp falls back to its last update.
+  function completedDate(card) {
+    const d = new Date(card.completed_at || card.updated_at || Date.now());
+    return Number.isNaN(d.getTime()) ? new Date() : d;
+  }
+
+  // This month and last month are shown by default; older months are reached through search.
+  function recentDoneMonths() {
+    const now = new Date();
+    return new Set([monthKeyOf(now), monthKeyOf(new Date(now.getFullYear(), now.getMonth() - 1, 1))]);
+  }
+
+  function monthLabel(key) {
+    const [y, m] = key.split('-').map(Number);
+    return new Intl.DateTimeFormat(getLocale(), { year: 'numeric', month: 'long' }).format(new Date(y, m - 1, 1));
+  }
+
+  function todoMatches(card, query) {
+    const q = query.trim().toLocaleLowerCase();
+    if (!q) return true;
+    return [card.title, card.description, card.assignee_name].some(v => String(v || '').toLocaleLowerCase().includes(q));
+  }
+
+  function todoDueHtml(card) {
+    const en = getLocale() === 'en';
+    if (!card.due_date) return `<span class="todo-due none">${en ? 'No date' : '기한 없음'}</span>`;
+    const now = new Date();
+    const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const [y, m, d] = card.due_date.split('-');
+    const label = `${y === today.slice(0, 4) ? '' : y + '.'}${Number(m)}.${Number(d)}`;
+    const state = card.due_date < today ? 'overdue' : card.due_date === today ? 'today' : '';
+    const tag = state === 'overdue' ? (en ? 'Overdue' : '지남') : state === 'today' ? (en ? 'Today' : '오늘') : '';
+    return `<span class="todo-due ${state}"><time datetime="${esc(card.due_date)}">${esc(label)}</time>${tag ? `<small>${tag}</small>` : ''}</span>`;
+  }
+
+  function todoCompletedHtml(card) {
+    const d = completedDate(card);
+    const iso = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    return `<span class="todo-due"><time datetime="${iso}">${d.getMonth() + 1}.${d.getDate()}</time></span>`;
+  }
+
+  function todoRowHtml(card) {
+    const en = getLocale() === 'en';
+    const done = card.status === 'done';
+    return `<li class="todo-row ${done ? 'is-done' : ''}" data-todo-id="${esc(card.id)}">
+      <input type="checkbox" class="todo-check" data-todo-check="${esc(card.id)}" ${done ? 'checked' : ''} ${boardReadOnly ? 'disabled' : ''} aria-label="${esc(`${card.title} ${en ? 'done' : '완료'}`)}">
+      ${done ? todoCompletedHtml(card) : todoDueHtml(card)}
+      <span class="todo-who">${card.assignee_name ? `<span class="task-mini-avatar">${esc(card.assignee_name.slice(0, 1))}</span>${esc(card.assignee_name)}` : `<span class="muted">—</span>`}</span>
+      <button type="button" class="todo-what" data-todo-open="${esc(card.id)}">${esc(card.title)}</button>
+      ${boardReadOnly ? '<span></span>' : `<button type="button" class="icon todo-delete" data-todo-delete="${esc(card.id)}" aria-label="${esc(`${card.title} ${en ? 'delete' : '삭제'}`)}" title="${en ? 'Delete' : '삭제'}">✕</button>`}
+    </li>`;
+  }
+
+  function todoHeadHtml(dateLabel) {
+    const en = getLocale() === 'en';
+    return `<div class="todo-list-head" aria-hidden="true"><span></span><span>${dateLabel}</span><span>${en ? 'Who' : '누가'}</span><span>${en ? 'What' : '무엇을'}</span><span></span></div>`;
+  }
+
+  // Completed items, newest first, one section per month.
+  function todoDoneResultsHtml() {
+    const en = getLocale() === 'en';
+    const done = boardCards.filter(c => c.status === 'done').sort((a, b) => completedDate(b) - completedDate(a));
+    const searching = todoSearch.trim() !== '';
+    const recent = recentDoneMonths();
+    const shown = done.filter(c => (searching ? todoMatches(c, todoSearch) : recent.has(monthKeyOf(completedDate(c)))));
+    const hiddenCount = searching ? 0 : done.length - shown.length;
+    const groups = new Map();
+    for (const card of shown) {
+      const key = monthKeyOf(completedDate(card));
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(card);
+    }
+    const sections = [...groups].map(([key, cards]) => `<section class="todo-month" aria-label="${esc(monthLabel(key))}">
+        <h3 class="todo-month-title">${esc(monthLabel(key))} <span class="task-column-count">${cards.length}</span></h3>
+        <ul class="todo-list">${cards.map(todoRowHtml).join('')}</ul>
+      </section>`).join('');
+    const empty = searching
+      ? `<p class="todo-empty">${en ? 'No completed items match your search.' : '검색과 일치하는 완료 항목이 없어요.'}</p>`
+      : `<p class="todo-empty">${en ? 'Nothing completed in the last two months.' : '최근 두 달 동안 완료한 항목이 없어요.'}</p>`;
+    const olderNote = hiddenCount
+      ? `<p class="todo-older-note muted small">${en ? `${hiddenCount} older completed item(s) — search to find them.` : `이전 완료 항목 ${hiddenCount}개는 검색해서 볼 수 있어요.`}</p>`
+      : '';
+    return (sections || empty) + olderNote;
+  }
+
+  function renderTodoList() {
+    const container = $('#task-board-view');
+    if (!container) return;
+    const cal = getCurrentCalendar();
+    const en = getLocale() === 'en';
+    if (!cal) {
+      container.innerHTML = `<div class="empty-calendar"><p>${en ? 'Select or create a calendar to use the To Do List.' : '캘린더를 선택하면 To Do List를 사용할 수 있어요.'}</p></div>`;
+      return;
+    }
+    // A live update re-renders the list; keep the caret in whichever field was being typed in.
+    const active = document.activeElement;
+    const keepFocus = active && container.contains(active) && active.id ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+
+    const open = boardCards.filter(c => c.status !== 'done').sort(todoCompare);
+    const doneCount = boardCards.length - open.length;
+    const isDoneTab = todoTab === 'done';
+    const memberOptions = boardMembers.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+    container.innerHTML = `
+      <div class="task-board-header todo-list-header">
+        <div class="task-board-title-group">
+          <div class="task-board-heading-row">
+            <h2>To Do List</h2>
+            <span class="task-board-cal-pill">${esc(cal.name)}</span>
+          </div>
+          <p class="muted small">${en ? 'Shared with everyone in this calendar' : '이 캘린더 참여자와 함께 봐요'}</p>
+        </div>
+        ${isDoneTab ? '' : `<div class="todo-sort" role="group" aria-label="${en ? 'Sort' : '정렬'}">
+          <button type="button" data-todo-sort="date" aria-pressed="${todoSort === 'date'}">${en ? 'By date' : '날짜순'}</button>
+          <button type="button" data-todo-sort="person" aria-pressed="${todoSort === 'person'}">${en ? 'By person' : '담당자순'}</button>
+        </div>`}
+      </div>
+      <div class="todo-tabs" role="tablist" aria-label="To Do List">
+        <button type="button" role="tab" data-todo-tab="open" aria-selected="${!isDoneTab}">${en ? 'To Do' : '할 일'} <span class="task-column-count">${open.length}</span></button>
+        <button type="button" role="tab" data-todo-tab="done" aria-selected="${isDoneTab}">${en ? 'Done' : '완료'} <span class="task-column-count">${doneCount}</span></button>
+      </div>
+      ${isDoneTab ? `
+      <div class="todo-search">
+        <label class="sr-only" for="todo-done-search">${en ? 'Search completed items' : '완료 항목 검색'}</label>
+        <input id="todo-done-search" type="search" value="${esc(todoSearch)}" placeholder="${en ? 'Search all completed items (what, who, notes)' : '전체 완료 항목 검색 (할 일, 담당자, 메모)'}" autocomplete="off">
+      </div>
+      ${todoHeadHtml(en ? 'Done on' : '완료일')}
+      <div id="todo-done-results">${todoDoneResultsHtml()}</div>` : `
+      ${boardReadOnly ? '' : `<form class="todo-add-form" id="todo-add-form" autocomplete="off">
+        <label class="sr-only" for="todo-add-title">${en ? 'What' : '무엇을'}</label>
+        <input id="todo-add-title" name="title" maxlength="120" required placeholder="${en ? 'What needs to be done?' : '무엇을 해야 하나요?'}">
+        <label class="sr-only" for="todo-add-assignee">${en ? 'Who' : '누가'}</label>
+        <select id="todo-add-assignee" name="assignee_id"><option value="">${en ? 'Anyone' : '담당자 없음'}</option>${memberOptions}</select>
+        <label class="sr-only" for="todo-add-due">${en ? 'By when' : '언제까지'}</label>
+        <input id="todo-add-due" name="due_date" type="date">
+        <button type="submit" class="primary">${en ? 'Add' : '추가'}</button>
+      </form>`}
+      ${todoHeadHtml(en ? 'By when' : '언제까지')}
+      <ul class="todo-list" aria-label="To Do List">
+        ${open.length ? open.map(todoRowHtml).join('') : `<li class="todo-empty">${en ? 'Nothing to do. Add an item above.' : '남은 할 일이 없어요. 위에서 할 일을 추가해 보세요.'}</li>`}
+      </ul>`}`;
+    bindTodoListEvents(container);
+    if (keepFocus) {
+      const el = document.getElementById(keepFocus.id);
+      if (el) {
+        el.focus();
+        try { if (keepFocus.start != null) el.setSelectionRange(keepFocus.start, keepFocus.end); } catch {}
+      }
+    }
+  }
+
+  function bindTodoRowEvents(scope) {
+    scope.querySelectorAll('[data-todo-check]').forEach(box => box.addEventListener('change', async () => {
+      const card = boardCards.find(c => c.id === box.dataset.todoCheck);
+      if (!card) return;
+      box.disabled = true;
+      try {
+        await saveTaskCard(card.id, { status: box.checked ? 'done' : 'todo' });
+      } catch (err) {
+        toast(err.message);
+        box.checked = !box.checked;
+        box.disabled = false;
+      }
+    }));
+    scope.querySelectorAll('[data-todo-open]').forEach(btn => btn.addEventListener('click', () => {
+      const card = boardCards.find(c => c.id === btn.dataset.todoOpen);
+      if (card) openTaskCardDialog(card);
+    }));
+    scope.querySelectorAll('[data-todo-delete]').forEach(btn => btn.addEventListener('click', async () => {
+      const card = boardCards.find(c => c.id === btn.dataset.todoDelete);
+      const cal = getCurrentCalendar();
+      if (!card || !cal) return;
+      const undo = {
+        label: tr('실행 취소'),
+        onClick: () => saveTaskCard(null, { title: card.title, status: card.status, description: card.description || '', color: card.color, due_date: card.due_date || '', assignee_id: card.assignee_id || '' }).catch(err => toast(err.message)),
+      };
+      try {
+        if (isSandboxMode()) {
+          boardCards = boardCards.filter(c => c.id !== card.id);
+          saveSandboxCards(boardCards);
+          renderTodoList();
+        } else {
+          await api(`/api/calendars/${cal.id}/tasks/${card.id}`, 'DELETE', {});
+          await loadTaskBoard();
+        }
+        toast(tr('할 일을 삭제했어요.'), { action: undo });
+      } catch (err) {
+        toast(err.message);
+      }
+    }));
+  }
+
+  function bindTodoListEvents(container) {
+    container.querySelectorAll('[data-todo-sort]').forEach(btn => btn.addEventListener('click', () => {
+      todoSort = btn.dataset.todoSort === 'person' ? 'person' : 'date';
+      try { localStorage.setItem('moa_todo_sort', todoSort); } catch {}
+      renderTodoList();
+    }));
+    container.querySelectorAll('[data-todo-tab]').forEach(btn => btn.addEventListener('click', () => {
+      todoTab = btn.dataset.todoTab === 'done' ? 'done' : 'open';
+      renderTodoList();
+    }));
+    // Only the results are redrawn while typing, so the search box keeps focus.
+    container.querySelector('#todo-done-search')?.addEventListener('input', e => {
+      todoSearch = e.target.value;
+      const results = container.querySelector('#todo-done-results');
+      if (!results) return;
+      results.innerHTML = todoDoneResultsHtml();
+      bindTodoRowEvents(results);
+    });
+    container.querySelector('#todo-add-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      if (!String(data.title || '').trim()) return;
+      const btn = form.querySelector('button[type=submit]');
+      btn.disabled = true;
+      try {
+        await saveTaskCard(null, { title: data.title, assignee_id: data.assignee_id, due_date: data.due_date, status: 'todo' });
+        $('#todo-add-title')?.focus();
+      } catch (err) {
+        toast(err.message);
+        btn.disabled = false;
+      }
+    });
+    bindTodoRowEvents(container);
+  }
+
+  function renderBoardColumns() {
     const container = $('#task-board-view');
     if (!container) return;
     const cal = getCurrentCalendar();
@@ -1065,7 +1319,12 @@ export function createBoardAndInboxController({
     if (isSandboxMode()) {
       if (cardId) {
         const idx = boardCards.findIndex(c => c.id === cardId);
-        if (idx >= 0) boardCards[idx] = { ...boardCards[idx], ...payload };
+        if (idx >= 0) {
+          const wasDone = boardCards[idx].status === 'done';
+          boardCards[idx] = { ...boardCards[idx], ...payload };
+          if (payload.status !== undefined) boardCards[idx].completed_at = payload.status === 'done' ? (wasDone ? boardCards[idx].completed_at : new Date().toISOString()) : null;
+          if (payload.assignee_id !== undefined) boardCards[idx].assignee_name = boardMembers.find(m => m.id === payload.assignee_id)?.name || '';
+        }
       } else {
         const colCards = boardCards.filter(c => c.status === payload.status);
         const maxOrder = colCards.reduce((m, c) => Math.max(m, c.sort_order ?? 0), -10);
@@ -1076,8 +1335,8 @@ export function createBoardAndInboxController({
           description: payload.description || '',
           color: payload.color || 'yellow',
           due_date: payload.due_date || '',
-          assignee_id: null,
-          assignee_name: '',
+          assignee_id: payload.assignee_id || null,
+          assignee_name: boardMembers.find(m => m.id === payload.assignee_id)?.name || '',
           task_no: boardCards.reduce((m, c) => Math.max(m, c.task_no || 0), 0) + 1,
           sort_order: maxOrder + 10,
         });
@@ -1482,7 +1741,7 @@ export function createBoardAndInboxController({
   }
 
   function handleTasksStreamEvent() {
-    if (workspaceMode === 'board' && !activeDrag && !inlineEditingId) {
+    if ((workspaceMode === 'board' || workspaceMode === 'todo') && !activeDrag && !inlineEditingId) {
       loadTaskBoard().catch(() => {});
     }
   }

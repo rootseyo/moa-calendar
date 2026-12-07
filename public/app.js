@@ -1,14 +1,14 @@
-import { createWiki } from './wiki.js?v=20261207-workspaces-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261207-workspaces-v1';
-import { english, assigneeCopy } from './translations.js?v=20261207-workspaces-v1';
+import { createWiki } from './wiki.js?v=20261207-todo-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261207-todo-v1';
+import { english, assigneeCopy } from './translations.js?v=20261207-todo-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261128-wiki-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261207-workspaces-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261207-todo-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261124-phase2-v1';
-import { createBoardAndInboxController } from './board-and-inbox.js?v=20261128-wiki-v1';
+import { createBoardAndInboxController } from './board-and-inbox.js?v=20261207-todo-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
 const mobileCalendar=window.matchMedia('(max-width:600px)');
@@ -398,7 +398,11 @@ async function boot(){
    if(pathSlug===current.slug || pathSlug===current.id)restoreCalendarView();
    else if(urlParams.get('view')==='wiki')toast(tr('접근할 수 없는 캘린더예요.'));
    else if(location.pathname==='/' && !location.search)updateCalendarAddress('calendar','',true);
+   if(!urlParams.get('view')&&me.user.viewMode==='todo'&&boardInbox.getWorkspaceMode()==='calendar'){
+    boardInbox.setWorkspaceMode('todo');updateCalendarAddress('todo','',true);
+   }
   }
+  if(me.user.viewMode===null)openHomeViewChooser();
   handleWidgetUrlParams();handleTaskLinkParams();
   if(isSettingsRoute())restoreSettingsRoute();
   if(migratedCount>0)toast(tr('체험 중 만든 일정을 내 캘린더로 옮겼어요!'));
@@ -424,7 +428,7 @@ function renderLogin(error='',signedIn=false){
  const googleBtn=me.providers.google?`<a class="social google" href="/auth/google?next=${currentUrl}"><b>G</b> Google로 시작하기</a>`:`<a class="social google unavailable" aria-disabled="true"><b>G</b> Google로 시작하기</a>`;
  const kakaoNotice=isKakaoInApp()?`<div class="inapp-browser-notice" role="note"><strong>${tr('카카오톡 내부 브라우저 안내')}</strong>${tr('카카오톡 내부 브라우저에서는 Google 로그인이 제한될 수 있어요. 카카오로 시작하기를 이용하거나 외부 브라우저로 열어주세요.')}<div><a href="kakaotalk://web/openExternal?url=${encodeURIComponent(location.href)}">${tr('외부 브라우저로 열기 ↗')}</a></div></div>`:'';
  const sandboxCta=!signedIn&&!location.pathname.startsWith('/invite/')?`<div class="sandbox-try-wrap"><button type="button" id="start-sandbox-btn" class="sandbox-try-btn">${tr('✨ 로그인 없이 먼저 둘러보기')}</button></div>`:'';
- app.innerHTML=`<main class="login"><section class="login-story"><a class="brand" href="/"><span class="brand-mark">m</span>모아<span class="brand-sub">moa calendar</span></a><div class="story-copy"><span class="eyebrow">A LITTLE MORE TOGETHER</span><h1>각자의 하루를,<br>우리의 시간으로.</h1><p>함께할 시간을 모으는 가장 쉬운 방법.<br>링크 하나로 초대하고, 같은 캘린더에서 만나요.</p><div class="story-tags"><span>↗ ${tr('링크로 간편 초대')}</span><span>◉ ${tr('실시간 일정 공유')}</span><span>🌤 ${tr('날씨 확인')}</span><span>🚩 ${tr('D-Day 디데이')}</span><span class="story-tag-new">✉ ${tr('쪽지함')}<em>NEW</em></span><span class="story-tag-new">🗂 Task Board<em>NEW</em></span></div></div><div class="illustration" aria-hidden="true"><div class="paper"><div class="paper-top">OUR DAYS <span>함께하는 10월 ⛅ 19°</span></div><div class="paper-grid">${Array.from({length:21},(_,i)=>`<span>${i+1}</span>`).join('')}</div><div class="paper-event coral paper-dday">제주 여행 <span>D-5</span></div><div class="paper-event sage">함께하는 저녁 <span>19:00</span></div><div class="paper-event peach">주말 나들이 <span>10:00</span></div></div><div class="float-note">● 함께 보고 있어요</div><div class="float-postit"><span class="float-postit-label">진행 중</span><strong>장보기 체크리스트</strong><small>바비큐 재료 확인</small></div><div class="float-dm"><span class="float-dm-avatar">지</span><span><strong>지영</strong>저녁 7시 괜찮아? 🙌</span><em>읽음</em></div></div><p class="story-footer">작은 약속부터, 함께 만드는 일상까지.</p></section><section class="login-panel"><div class="login-box"><span class="eyebrow">WELCOME TO MOA</span><h2>${signedIn?'초대를 확인해 주세요':location.pathname.startsWith('/invite/')?'함께할 시간에 초대받았어요':'반가워요, 모아입니다'}</h2><p class="muted">${signedIn?'초대한 사람에게 새로운 링크를 요청해 주세요.':'이메일 또는 소셜 계정으로 로그인하고, 함께할 캘린더를 시작하세요.'}</p>${error?`<p class="form-error">${esc(error)}</p>`:''}${signedIn?'<a class="primary full" href="/">내 캘린더로 이동</a>':`${kakaoNotice}<div class="social-login-group">${isKakaoInApp()?kakaoBtn+googleBtn:googleBtn+kakaoBtn}</div>${sandboxCta}<div class="auth-divider"><span>${tr('또는 이메일로')}</span></div><div class="email-auth"><div class="auth-mode-tabs" role="tablist"><button type="button" class="auth-mode active" data-auth-mode="login" role="tab" aria-selected="true">${tr('로그인')}</button><button type="button" class="auth-mode" data-auth-mode="register" role="tab" aria-selected="false">${tr('회원가입')}</button></div><form id="email-auth-form"><label id="auth-name-wrap" hidden>${tr('이름')}<input id="auth-name" name="name" maxlength="100" autocomplete="name" placeholder="${tr('이름')}"></label><label>${tr('이메일 주소')}<input id="auth-email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="name@example.com"></label><label>${tr('비밀번호')}<input id="auth-password" name="password" type="password" minlength="1" maxlength="128" autocomplete="current-password" required placeholder="${tr('비밀번호')}" aria-describedby="auth-password-help"></label><label id="auth-confirm-wrap" hidden>${tr("비밀번호 확인")}<input id="auth-confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="${tr("비밀번호 확인")}"></label><label id="auth-terms-wrap" class="auth-terms" hidden><input id="auth-terms" type="checkbox"><span>${tr("서비스 이용약관에 동의합니다.")} <a href="/terms.html" target="_blank" rel="noopener">${tr("서비스 이용약관")}</a> · <a href="/privacy.html" target="_blank" rel="noopener">${tr("개인정보 처리방침")}</a></span></label><small id="auth-password-help" class="auth-help">${tr('비밀번호를 입력해 주세요.')}</small><p id="auth-error" class="form-error" role="alert"></p><button id="email-auth-submit" class="primary full" type="submit">${tr('로그인')}</button></form></div>${me.demo?'<div class="demo-section"><span>개발용 체험</span><form id="demo-form"><label class="sr-only" for="demo-name">체험 이름</label><input id="demo-name" maxlength="30" placeholder="체험할 이름" required><button class="secondary" type="submit">둘러보기 →</button></form><small>개발 환경에서만 제공되는 테스트 로그인입니다.</small></div>':''}`}</div><div class="login-bottom"><div class="login-legal-links"><a href="/privacy.html?v=20261014-email-auth-v1" target="_blank">개인정보 처리방침</a><span>·</span><a href="/terms.html?v=20261014-todo-v2" target="_blank">서비스 이용약관</a></div><span>나의 일정도, 우리의 약속도. 모아.</span></div></section>${signedIn?'':`<section class="login-features" aria-labelledby="login-features-title"><div class="login-features-inner"><span class="eyebrow">WHAT YOU CAN DO</span><h2 id="login-features-title">일정부터 할 일, 대화까지 모아에서 함께</h2><p class="login-features-lead">공유 캘린더에 1:1 쪽지와 포스트잇 Task Board까지. 함께 쓰는 사람들과 필요한 건 모두 한곳에 모았어요.</p><figure class="board-demo"><div class="board-demo-stage" role="img" aria-label="Task Board 예시: 포스트잇 카드를 픽해서 할 일에서 진행 중, 완료로 옮기는 모습"><div class="board-demo-lanes" aria-hidden="true"><div class="board-demo-lane"><div class="board-demo-lane-head"><i class="dot-todo"></i>할 일</div><div class="board-demo-slot"></div><div class="board-demo-note blue"><b>장보기 체크리스트</b><small>바비큐 재료 확인</small></div></div><div class="board-demo-lane"><div class="board-demo-lane-head"><i class="dot-progress"></i>진행 중</div><div class="board-demo-slot"></div><div class="board-demo-note peach"><b>사진 앨범 정리</b><small>지영 · 11.30</small></div></div><div class="board-demo-lane"><div class="board-demo-lane-head"><i class="dot-done"></i>완료</div><div class="board-demo-slot"></div><div class="board-demo-note lavender"><b>모임 장소 정하기</b><small>투표 완료</small></div></div></div><div class="board-demo-track" aria-hidden="true"><div class="board-demo-mover"><div class="board-demo-note yellow is-moving"><b>주말 여행 숙소 예약</b><small>민수 · 12.06</small><span class="board-demo-check">✓</span><span class="board-demo-hand">✋</span></div></div></div></div><figcaption>포스트잇을 픽해서 <strong>할 일 → 진행 중 → 완료</strong>로 옮기면, 함께 쓰는 모두에게 실시간으로 반영돼요.</figcaption></figure><ul class="login-feature-grid"><li class="login-feature is-new"><span class="login-feature-icon" aria-hidden="true">✉</span><h3>쪽지함 <em>NEW</em></h3><p>캘린더를 함께 쓰는 사람에게 1:1 쪽지를 보내고, 상대가 읽었는지 바로 확인하세요.</p></li><li class="login-feature is-new"><span class="login-feature-icon" aria-hidden="true">🗂</span><h3>Task Board <em>NEW</em></h3><p>할 일 · 진행 중 · 완료 보드에서 포스트잇 카드를 픽해서 옮기며 함께 진행 상황을 관리해요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">📅</span><h3>실시간 공유 캘린더</h3><p>가족, 친구, 팀이 같은 캘린더에서 월간 · 주간 · 일간 일정을 실시간으로 함께 봐요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">↗</span><h3>링크 하나로 초대</h3><p>초대 링크만 보내면 누구나 바로 같은 캘린더에 참여할 수 있어요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">🗳</span><h3>약속 시간 투표</h3><p>후보 시간을 올리고 투표로 모두가 가능한 시간을 정해요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">🌤</span><h3>날씨 · D-Day</h3><p>일정 날짜의 날씨와 중요한 날까지 남은 날을 한눈에 확인하세요.</p></li></ul></div></section>`}</main>`;
+ app.innerHTML=`<main class="login"><section class="login-story"><a class="brand" href="/"><span class="brand-mark">m</span>모아<span class="brand-sub">moa calendar</span></a><div class="story-copy"><span class="eyebrow">A LITTLE MORE TOGETHER</span><h1>각자의 하루를,<br>우리의 시간으로.</h1><p>함께할 시간을 모으는 가장 쉬운 방법.<br>링크 하나로 초대하고, 같은 캘린더에서 만나요.</p><div class="story-tags"><span>↗ ${tr('링크로 간편 초대')}</span><span>◉ ${tr('실시간 일정 공유')}</span><span>🌤 ${tr('날씨 확인')}</span><span>🚩 ${tr('D-Day 디데이')}</span><span class="story-tag-new">✉ ${tr('쪽지함')}<em>NEW</em></span><span class="story-tag-new">🗂 Task Board<em>NEW</em></span></div></div><div class="illustration" aria-hidden="true"><div class="paper"><div class="paper-top">OUR DAYS <span>함께하는 10월 ⛅ 19°</span></div><div class="paper-grid">${Array.from({length:21},(_,i)=>`<span>${i+1}</span>`).join('')}</div><div class="paper-event coral paper-dday">제주 여행 <span>D-5</span></div><div class="paper-event sage">함께하는 저녁 <span>19:00</span></div><div class="paper-event peach">주말 나들이 <span>10:00</span></div></div><div class="float-note">● 함께 보고 있어요</div><div class="float-postit"><span class="float-postit-label">진행 중</span><strong>장보기 체크리스트</strong><small>바비큐 재료 확인</small></div><div class="float-dm"><span class="float-dm-avatar">지</span><span><strong>지영</strong>저녁 7시 괜찮아? 🙌</span><em>읽음</em></div></div><p class="story-footer">작은 약속부터, 함께 만드는 일상까지.</p></section><section class="login-panel"><div class="login-box"><span class="eyebrow">WELCOME TO MOA</span><h2>${signedIn?'초대를 확인해 주세요':location.pathname.startsWith('/invite/')?'함께할 시간에 초대받았어요':'반가워요, 모아입니다'}</h2><p class="muted">${signedIn?'초대한 사람에게 새로운 링크를 요청해 주세요.':'이메일 또는 소셜 계정으로 로그인하고, 함께할 캘린더를 시작하세요.'}</p>${error?`<p class="form-error">${esc(error)}</p>`:''}${signedIn?'<a class="primary full" href="/">내 캘린더로 이동</a>':`${kakaoNotice}<div class="social-login-group">${isKakaoInApp()?kakaoBtn+googleBtn:googleBtn+kakaoBtn}</div>${sandboxCta}<div class="auth-divider"><span>${tr('또는 이메일로')}</span></div><div class="email-auth"><div class="auth-mode-tabs" role="tablist"><button type="button" class="auth-mode active" data-auth-mode="login" role="tab" aria-selected="true">${tr('로그인')}</button><button type="button" class="auth-mode" data-auth-mode="register" role="tab" aria-selected="false">${tr('회원가입')}</button></div><form id="email-auth-form"><label id="auth-name-wrap" hidden>${tr('이름')}<input id="auth-name" name="name" maxlength="100" autocomplete="name" placeholder="${tr('이름')}"></label><label>${tr('이메일 주소')}<input id="auth-email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="name@example.com"></label><label>${tr('비밀번호')}<input id="auth-password" name="password" type="password" minlength="1" maxlength="128" autocomplete="current-password" required placeholder="${tr('비밀번호')}" aria-describedby="auth-password-help"></label><label id="auth-confirm-wrap" hidden>${tr("비밀번호 확인")}<input id="auth-confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="${tr("비밀번호 확인")}"></label><label id="auth-terms-wrap" class="auth-terms" hidden><input id="auth-terms" type="checkbox"><span>${tr("서비스 이용약관에 동의합니다.")} <a href="/terms.html" target="_blank" rel="noopener">${tr("서비스 이용약관")}</a> · <a href="/privacy.html" target="_blank" rel="noopener">${tr("개인정보 처리방침")}</a></span></label><small id="auth-password-help" class="auth-help">${tr('비밀번호를 입력해 주세요.')}</small><p id="auth-error" class="form-error" role="alert"></p><button id="email-auth-submit" class="primary full" type="submit">${tr('로그인')}</button></form></div>${me.demo?'<div class="demo-section"><span>개발용 체험</span><form id="demo-form"><label class="sr-only" for="demo-name">체험 이름</label><input id="demo-name" maxlength="30" placeholder="체험할 이름" required><button class="secondary" type="submit">둘러보기 →</button></form><small>개발 환경에서만 제공되는 테스트 로그인입니다.</small></div>':''}`}</div><div class="login-bottom"><div class="login-legal-links"><a href="/privacy.html?v=20261014-email-auth-v1" target="_blank">개인정보 처리방침</a><span>·</span><a href="/terms.html?v=20261014-todo-v2" target="_blank">서비스 이용약관</a></div><span>나의 일정도, 우리의 약속도. 모아.</span></div></section>${signedIn?'':`<section class="login-features" aria-labelledby="login-features-title"><div class="login-features-inner"><span class="eyebrow">WHAT YOU CAN DO</span><h2 id="login-features-title">일정부터 할 일, 대화까지 모아에서 함께</h2><p class="login-features-lead">공유 캘린더에 공유 To Do List, 1:1 쪽지, 포스트잇 Task Board까지. 함께 쓰는 사람들과 필요한 건 모두 한곳에 모았어요.</p><figure class="board-demo"><div class="board-demo-stage" role="img" aria-label="Task Board 예시: 포스트잇 카드를 픽해서 할 일에서 진행 중, 완료로 옮기는 모습"><div class="board-demo-lanes" aria-hidden="true"><div class="board-demo-lane"><div class="board-demo-lane-head"><i class="dot-todo"></i>할 일</div><div class="board-demo-slot"></div><div class="board-demo-note blue"><b>장보기 체크리스트</b><small>바비큐 재료 확인</small></div></div><div class="board-demo-lane"><div class="board-demo-lane-head"><i class="dot-progress"></i>진행 중</div><div class="board-demo-slot"></div><div class="board-demo-note peach"><b>사진 앨범 정리</b><small>지영 · 11.30</small></div></div><div class="board-demo-lane"><div class="board-demo-lane-head"><i class="dot-done"></i>완료</div><div class="board-demo-slot"></div><div class="board-demo-note lavender"><b>모임 장소 정하기</b><small>투표 완료</small></div></div></div><div class="board-demo-track" aria-hidden="true"><div class="board-demo-mover"><div class="board-demo-note yellow is-moving"><b>주말 여행 숙소 예약</b><small>민수 · 12.06</small><span class="board-demo-check">✓</span><span class="board-demo-hand">✋</span></div></div></div></div><figcaption>포스트잇을 픽해서 <strong>할 일 → 진행 중 → 완료</strong>로 옮기면, 함께 쓰는 모두에게 실시간으로 반영돼요.</figcaption></figure><ul class="login-feature-grid"><li class="login-feature is-new"><span class="login-feature-icon" aria-hidden="true">☑</span><h3>공유 To Do List <em>NEW</em></h3><p>언제까지 · 누가 · 무엇을 해야 하는지 목록으로 함께 정리하고, 날짜순 · 담당자순으로 정렬해요. 완료한 일은 월별로 모아 봐요.</p></li><li class="login-feature is-new"><span class="login-feature-icon" aria-hidden="true">✉</span><h3>쪽지함 <em>NEW</em></h3><p>캘린더를 함께 쓰는 사람에게 1:1 쪽지를 보내고, 상대가 읽었는지 바로 확인하세요.</p></li><li class="login-feature is-new"><span class="login-feature-icon" aria-hidden="true">🗂</span><h3>Task Board <em>NEW</em></h3><p>할 일 · 진행 중 · 완료 보드에서 포스트잇 카드를 픽해서 옮기며 함께 진행 상황을 관리해요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">📅</span><h3>실시간 공유 캘린더</h3><p>가족, 친구, 팀이 같은 캘린더에서 월간 · 주간 · 일간 일정을 실시간으로 함께 봐요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">↗</span><h3>링크 하나로 초대</h3><p>초대 링크만 보내면 누구나 바로 같은 캘린더에 참여할 수 있어요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">🗳</span><h3>약속 시간 투표</h3><p>후보 시간을 올리고 투표로 모두가 가능한 시간을 정해요.</p></li><li class="login-feature"><span class="login-feature-icon" aria-hidden="true">🌤</span><h3>날씨 · D-Day</h3><p>일정 날짜의 날씨와 중요한 날까지 남은 날을 한눈에 확인하세요.</p></li></ul><section class="login-faq" aria-labelledby="login-faq-title"><h2 id="login-faq-title">자주 묻는 질문</h2><details><summary>모아 캘린더는 무료인가요?</summary><p>네. 가입하면 공유 캘린더, To Do List, 쪽지함, Task Board를 모두 무료로 사용할 수 있어요.</p></details><details><summary>다른 사람과 캘린더나 To Do List를 어떻게 공유하나요?</summary><p>초대 링크를 만들어 보내면 받은 사람이 로그인 후 같은 캘린더와 To Do List에 바로 참여해요. 편집 권한과 보기 전용 권한 중에서 고를 수 있어요.</p></details><details><summary>달력 대신 To Do List로만 쓸 수 있나요?</summary><p>네. 가입할 때 달력 모드와 To Do List 모드 중 시작 화면을 고를 수 있고, 메뉴에서 언제든 바꿀 수 있어요.</p></details><details><summary>Google 캘린더나 iCloud 일정을 가져올 수 있나요?</summary><p>네. 설정에서 Google 캘린더를 가져오거나 iCloud 캘린더를 연동해 기존 일정을 한곳에 모을 수 있어요.</p></details></section></div></section>`}</main>`;
  const resetToken=new URLSearchParams(location.search).get('reset_token')||'';
  const authForm=$('#email-auth-form');
  if(authForm){
@@ -532,7 +536,7 @@ function formatKoreanTime(timeStr){
 }
 
 function navIcon(kind,size=22){
- const paths={wiki:'<path d="M4 4h11a3 3 0 0 1 3 3v13H6a2 2 0 0 1-2-2V4Zm0 13a2 2 0 0 1 2-2h12M8 8h6"/>',calendar:'<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4M8.5 14h2M13.5 14h2M8.5 17h2"/>',board:'<rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M9.2 4v16M14.8 4v16M5.8 8h1.4M11.3 8h1.4M11.3 11h1.4M16.8 8h1.4"/>',inbox:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>',day:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 13h6M9 16h4"/>',week:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11M15 9v11"/>',month:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11M15 9v11M4 14h16"/>',sessions:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5v1"/>',profile:'<circle cx="12" cy="8" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'};
+ const paths={wiki:'<path d="M4 4h11a3 3 0 0 1 3 3v13H6a2 2 0 0 1-2-2V4Zm0 13a2 2 0 0 1 2-2h12M8 8h6"/>',calendar:'<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4M8.5 14h2M13.5 14h2M8.5 17h2"/>',board:'<rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M9.2 4v16M14.8 4v16M5.8 8h1.4M11.3 8h1.4M11.3 11h1.4M16.8 8h1.4"/>',inbox:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>',day:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 13h6M9 16h4"/>',week:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11M15 9v11"/>',month:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11M15 9v11M4 14h16"/>',sessions:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5v1"/>',profile:'<circle cx="12" cy="8" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',todo:'<path d="m4 6.5 1.6 1.6L8.5 5M4 12.5l1.6 1.6 2.9-3.1M4 18.5l1.6 1.6 2.9-3.1M11.5 7h8.5M11.5 13h8.5M11.5 19h8.5"/>'};
  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`;
 }
 function renderMobileProfile(){
@@ -838,6 +842,7 @@ function renderShell(){
    <div class="nav-caption">MY SPACE</div>
    <div class="sidebar-space-nav" role="group" aria-label="작업 공간 전환">
     <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='calendar'?'nav-active active':''}" data-workspace-mode="calendar" aria-pressed="${boardInbox.getWorkspaceMode()==='calendar'}">${navIcon('calendar',16)}<span>Calendar</span></button>
+    <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='todo'?'nav-active active':''}" data-workspace-mode="todo" aria-pressed="${boardInbox.getWorkspaceMode()==='todo'}">${navIcon('todo',16)}<span>To Do List</span></button>
     <button type="button" class="sidebar-space-btn ${boardInbox.getWorkspaceMode()==='board'?'nav-active active':''}" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}">${navIcon('board',16)}<span>Task</span></button>
     <button type="button" class="sidebar-space-btn" data-workspace-mode="wiki">${navIcon('wiki',16)}<span>Wiki</span></button>
     <button type="button" class="sidebar-space-btn sidebar-inbox-btn" id="open-inbox-sidebar-btn"><span aria-hidden="true">✉</span> <span>쪽지함</span><span class="inbox-unread-badge" data-inbox-unread-badge ${boardInbox.getUnreadCount()>0?'':'hidden'}>${boardInbox.getUnreadCount()}</span></button>
@@ -925,6 +930,7 @@ function renderShell(){
   </main>
   <nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
    <button type="button" data-workspace-mode="calendar" aria-pressed="${boardInbox.getWorkspaceMode()==='calendar'}">${navIcon('calendar')}<span>Calendar</span></button>
+   <button type="button" data-workspace-mode="todo" aria-pressed="${boardInbox.getWorkspaceMode()==='todo'}">${navIcon('todo')}<span>To Do</span></button>
    <button type="button" data-workspace-mode="board" aria-pressed="${boardInbox.getWorkspaceMode()==='board'}">${navIcon('board')}<span>Task</span></button>
    <button type="button" data-workspace-mode="wiki">${navIcon('wiki')}<span>Wiki</span></button>
    <button type="button" id="mobile-inbox-trigger" class="mobile-inbox-trigger">${navIcon('inbox')}<span>쪽지함</span><span class="inbox-unread-badge mobile-nav-badge" data-inbox-unread-badge ${boardInbox.getUnreadCount()>0?'':'hidden'}>${boardInbox.getUnreadCount()}</span></button>
@@ -1053,7 +1059,7 @@ function renderShell(){
  if($('#settings-feedback-btn'))$('#settings-feedback-btn').onclick=()=>openFeedbackDialog();
  boardInbox.initTaskCardDialogListeners();
  boardInbox.syncWorkspaceModeUI();
- if(boardInbox.getWorkspaceMode()==='board')boardInbox.loadTaskBoard();
+ if(['board','todo'].includes(boardInbox.getWorkspaceMode()))boardInbox.loadTaskBoard();
 
  renderCalendar();
 }
@@ -1106,7 +1112,7 @@ async function selectCalendar(ident,updateUrl=true){
    await loadDateNotes();
    await loadMonthNotes();
    if(typeof loadCalendarActivities==='function')loadCalendarActivities().catch(()=>{});
-   if(boardInbox.getWorkspaceMode()==='board')boardInbox.loadTaskBoard().catch(()=>{});
+   if(['board','todo'].includes(boardInbox.getWorkspaceMode()))boardInbox.loadTaskBoard().catch(()=>{});
    renderSelectedDate();
    syncCalendarStreams();
   }catch(e){toast(e.message);}
@@ -4361,6 +4367,7 @@ function updateCalendarAddress(mode, post='', replace=false){
 function setCalendarWorkspace(mode){
  updateCalendarAddress(mode);
  boardInbox.setWorkspaceMode(mode);
+ if(['calendar','todo'].includes(mode))saveViewMode(mode);
  if(mode==='wiki'&&current)wiki?.open('',undefined,{updateUrl:false});
 }
 function restoreCalendarView(){
@@ -4370,10 +4377,39 @@ function restoreCalendarView(){
  const slug=location.pathname.split('/')[1];
  if(!current || (slug!==current.id && slug!==current.slug))return;
  if(mode==='wiki')wiki?.open(params.get('post')||'',undefined,{updateUrl:false});
- if(current && (mode==='wiki'||mode==='board'||!mode) &&
+ if(current && (mode==='wiki'||mode==='board'||mode==='todo'||!mode) &&
     [...params.keys()].every(name=>['account','view','post','try'].includes(name))){
   updateCalendarAddress(mode||'calendar',mode==='wiki'?params.get('post')||'':'',true);
  }
+}
+
+// Remembers whether the member's home view is the calendar or the To Do List.
+function saveViewMode(mode){
+ if(sandboxMode||!me?.user||me.user.viewMode===mode)return;
+ me.user.viewMode=mode;
+ try{localStorage.setItem('moa_cached_me',JSON.stringify(me));}catch{}
+ api('/api/me','PATCH',{viewMode:mode}).catch(()=>{});
+}
+function openHomeViewChooser(){
+ const en=locale==='en',ja=locale==='ja';
+ const t=(ko,e,j)=>en?e:ja?j:ko;
+ const dlg=document.createElement('dialog');
+ dlg.className='home-view-dialog';
+ dlg.setAttribute('aria-labelledby','home-view-title');
+ dlg.innerHTML=`<h2 id="home-view-title">${t('어떻게 시작할까요?','How would you like to start?','どちらで始めますか？')}</h2>
+  <p class="muted small">${t('나중에 언제든 메뉴의 Calendar / To Do List 버튼으로 바꿀 수 있어요.','You can switch any time from Calendar / To Do List in the menu.','あとからメニューの Calendar / To Do List でいつでも切り替えられます。')}</p>
+  <div class="home-view-options">
+   <button type="button" data-home-view="calendar">${navIcon('calendar',28)}<strong>${t('달력 모드','Calendar','カレンダー')}</strong><small>${t('날짜별 일정을 달력으로 함께 봐요','See shared events on a calendar','日付ごとの予定をカレンダーで共有')}</small></button>
+   <button type="button" data-home-view="todo">${navIcon('todo',28)}<strong>To Do List</strong><small>${t('언제까지 누가 무엇을 할지 목록으로 봐요','Who does what by when, as a list','いつまでに誰が何をするかをリストで')}</small></button>
+  </div>`;
+ document.body.append(dlg);
+ dlg.addEventListener('cancel',e=>e.preventDefault());
+ dlg.querySelectorAll('[data-home-view]').forEach(btn=>btn.onclick=()=>{
+  const mode=btn.dataset.homeView;
+  dlg.close();dlg.remove();
+  if(current)setCalendarWorkspace(mode);else saveViewMode(mode);
+ });
+ dlg.showModal();
 }
 
 function wikiState(){

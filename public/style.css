@@ -2266,7 +2266,7 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .wiki-task-list{list-style:none;padding:0}
 .wiki-task-list li{border-bottom:1px solid var(--border)}
 .wiki-task-list button{display:grid;gap:5px;width:100%;text-align:start;padding:12px 6px;overflow-wrap:anywhere}
-@media(max-width:600px){.mobile-bottom-nav{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:600px){.mobile-bottom-nav{grid-template-columns:repeat(7,minmax(0,1fr))}}
 
 .wiki-compose{border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--surface)}
 .wiki-compose-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
@@ -2327,3 +2327,69 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .month-grid.is-extended .day.month-first{box-shadow:inset 2px 0 0 var(--green)}
 .sidebar-profile>span:nth-child(2){min-width:0;white-space:nowrap;text-overflow:ellipsis}
 .sidebar-profile>span:nth-child(2) small{overflow:hidden;text-overflow:ellipsis}
+/* To Do List: who does what by when, in one plain shared list. */
+#workspace-root[data-workspace-mode=todo] .mobile-create-action{display:none}
+.todo-list-header{flex-wrap:wrap;gap:12px}
+.todo-sort{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden;align-self:flex-start}
+.todo-sort button{padding:7px 13px;font-size:12px;font-weight:600;color:var(--muted)}
+.todo-sort button[aria-pressed=true]{background:color-mix(in srgb,var(--green) 12%,var(--surface,#fff));color:var(--green)}
+.todo-add-form{display:grid;grid-template-columns:minmax(0,1fr) 150px 150px auto;gap:8px}
+.todo-add-form input,.todo-add-form select{padding:10px 11px;font-size:13px}
+.todo-list-head,.todo-row{display:grid;grid-template-columns:28px 92px 120px minmax(0,1fr) 32px;align-items:center;gap:10px;padding:0 10px}
+.todo-list-head{font-size:11px;font-weight:600;color:var(--muted);padding-bottom:2px}
+.todo-list{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.todo-row{min-height:50px;border-bottom:1px solid var(--border);background:var(--surface,#fff)}
+.todo-row:last-child{border-bottom:0}
+.todo-check{width:18px;height:18px;margin:0;accent-color:var(--green);cursor:pointer}
+.todo-due{display:flex;flex-direction:column;font-size:13px;font-variant-numeric:tabular-nums}
+.todo-due small{font-size:10px;font-weight:700}
+.todo-due.none{color:var(--muted);font-size:12px}
+.todo-due.today{color:var(--green);font-weight:700}
+.todo-due.overdue{color:#b36856;font-weight:700}
+.todo-who{display:flex;align-items:center;gap:6px;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.todo-who .task-mini-avatar{background:color-mix(in srgb,var(--green) 14%,var(--surface,#fff));color:var(--green);flex-shrink:0}
+.todo-what{text-align:start;font-size:14px;padding:12px 0;overflow-wrap:anywhere;color:var(--text,inherit)}
+.todo-what:hover{text-decoration:underline}
+.todo-row.is-done .todo-what{text-decoration:line-through;color:var(--muted)}
+.todo-row.is-done .todo-who,.todo-row.is-done .todo-due{opacity:.6}
+.todo-delete{font-size:13px;color:var(--muted);opacity:.5}
+.todo-row:hover .todo-delete,.todo-delete:focus-visible{opacity:1}
+.todo-empty{padding:36px 16px;text-align:center;color:var(--muted);font-size:13px}
+@media(max-width:700px){
+ #workspace-root[data-workspace-mode=todo] #task-board-view{padding-inline:12px}
+ .todo-add-form{grid-template-columns:1fr 1fr}
+ .todo-add-form input[name=title],.todo-add-form button{grid-column:1/-1}
+ .todo-list-head{display:none}
+ .todo-row{grid-template-columns:24px minmax(0,1fr) 28px;grid-template-areas:"check what del" ". meta meta";row-gap:0;padding:6px 10px}
+ .todo-check{grid-area:check}
+ .todo-what{grid-area:what;padding:8px 0 2px}
+ .todo-delete{grid-area:del;opacity:1}
+ .todo-row .todo-due,.todo-row .todo-who{grid-row:2;font-size:12px;padding-bottom:8px}
+ .todo-row .todo-due{grid-column:2;justify-self:start;flex-direction:row;gap:6px;align-items:baseline}
+ .todo-row .todo-who{grid-column:2 / 4;justify-self:end;max-width:55%}
+}
+.home-view-dialog{width:520px}
+.home-view-dialog h2{margin-bottom:6px}
+.home-view-options{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px}
+.home-view-options button{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:20px 18px;border:1px solid var(--border);border-radius:14px;text-align:start;color:var(--green)}
+.home-view-options button:hover,.home-view-options button:focus-visible{border-color:var(--green);background:color-mix(in srgb,var(--green) 7%,var(--surface,#fff))}
+.home-view-options strong{font-size:15px;color:var(--text,#283b33)}
+.home-view-options small{font-size:12px;line-height:1.6;color:var(--muted)}
+@media(max-width:480px){.home-view-options{grid-template-columns:1fr}}
+.todo-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border)}
+.todo-tabs button{display:inline-flex;align-items:center;gap:6px;padding:10px 14px;margin-bottom:-1px;font-size:14px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;border-radius:0}
+.todo-tabs button[aria-selected=true]{color:var(--green);border-bottom-color:var(--green)}
+.todo-search input{padding:10px 12px;font-size:13px}
+.todo-month{display:flex;flex-direction:column;gap:8px}
+.todo-month+.todo-month{margin-top:14px}
+.todo-month-title{display:flex;align-items:center;gap:8px;font-size:14px;margin:0 2px}
+#todo-done-results>.todo-empty{border:1px solid var(--border);border-radius:12px}
+.todo-older-note{text-align:center;margin:14px 0 0}
+/* Landing FAQ (also mirrored as FAQPage structured data in index.html). */
+.login-faq{max-width:760px;margin:56px auto 0}
+.login-faq h2{text-align:center;margin-bottom:18px}
+.login-faq details{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:0 18px;margin-top:10px}
+.login-faq summary{cursor:pointer;padding:16px 0;font-size:15px;font-weight:600}
+.login-faq details p{margin:0 0 16px;font-size:14px;line-height:1.8;color:var(--muted)}
+/* A seventh feature card would sit alone on its row; let it span the row instead. */
+.login-feature-grid>.login-feature:last-child:nth-child(3n+1){grid-column:1/-1}

@@ -1,4 +1,4 @@
-import { japanese } from './japanese.js?v=20261207-workspaces-v1';
+import { japanese } from './japanese.js?v=20261207-todo-v1';
 export const assigneeCopy = {
  ko: {
   assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
@@ -845,22 +845,22 @@ Object.assign(english, {
  "카드 삭제": "Delete card",
  "☕ 후원하기": "☕ Donate",
  "☕후원하기": "☕Donate",
- "모아 캘린더 | 공유 캘린더 · 쪽지 · Task Board": "Moa Calendar | Shared Calendar · Messages · Task Board",
- "가족, 친구, 팀의 일정을 한곳에서 모아보세요. 모아 캘린더는 초대 링크로 함께 쓰는 실시간 공유 캘린더에 1:1 쪽지함과 포스트잇 Task Board(할 일 보드)까지 더해 일정과 할 일을 함께 관리하는 서비스입니다.": "Bring family, friends and team schedules together. Moa Calendar is a real-time shared calendar you join with an invite link, plus 1:1 messages and a sticky-note Task Board to manage plans and to-dos together.",
- "링크 하나로 초대하고 일정은 실시간으로 공유, 할 일은 Task Board로, 대화는 쪽지로 함께하세요.": "Invite with one link, share schedules in real time, track to-dos on the Task Board and chat with direct messages.",
- "각자의 하루를, 우리의 시간으로. 링크 하나로 초대하고 일정은 실시간으로 공유, 할 일은 Task Board로, 대화는 쪽지로 함께하세요.": "Our days. Our time together. Invite with one link, share schedules in real time, track to-dos on the Task Board and chat with direct messages.",
- "가족, 친구, 팀과 초대 링크로 함께 쓰는 실시간 공유 캘린더. 1:1 쪽지함과 포스트잇 Task Board로 일정과 할 일을 함께 관리하세요.": "A real-time shared calendar for family, friends and teams, joined with an invite link. Manage plans and to-dos together with 1:1 messages and a sticky-note Task Board.",
+ "모아 캘린더 | 공유 캘린더 · To Do List · 쪽지 · Task Board": "Moa Calendar | Shared Calendar · To Do List · Messages · Task Board",
+ "가족, 친구, 팀의 일정과 할 일을 한곳에서 모아보세요. 모아 캘린더는 초대 링크로 함께 쓰는 무료 실시간 공유 캘린더에, 언제까지 누가 무엇을 할지 정리하는 공유 To Do List와 1:1 쪽지함, 포스트잇 Task Board까지 더한 서비스입니다.": "Bring your family, friends and team's plans and to-dos into one place. Moa Calendar is a free real-time shared calendar you join with an invite link, plus a shared To Do List for who does what by when, 1:1 messages and a sticky-note Task Board.",
+ "링크 하나로 초대하고 일정은 실시간으로 공유, 할 일은 To Do List와 Task Board로, 대화는 쪽지로 함께하세요.": "Invite with one link, share schedules in real time, keep to-dos on a shared To Do List and Task Board, and talk with direct messages.",
+ "각자의 하루를, 우리의 시간으로. 링크 하나로 초대하고 일정은 실시간으로 공유, 할 일은 To Do List와 Task Board로, 대화는 쪽지로 함께하세요.": "Our days. Our time together. Invite with one link, share schedules in real time, keep to-dos on a shared To Do List and Task Board, and talk with direct messages.",
+ "가족, 친구, 팀과 초대 링크로 함께 쓰는 무료 실시간 공유 캘린더. 공유 To Do List, 1:1 쪽지함, 포스트잇 Task Board로 일정과 할 일을 함께 관리하세요.": "A free real-time shared calendar for family, friends and teams, joined with an invite link. Manage plans and to-dos together with a shared To Do List, 1:1 messages and a sticky-note Task Board.",
  "실시간 공유 캘린더 (월간 · 주간 · 일간 보기)": "Real-time shared calendar (month, week and day views)",
  "초대 링크로 캘린더 공유": "Share calendars with invite links",
  "1:1 쪽지함과 읽음 확인": "1:1 direct messages with read receipts",
  "포스트잇 Task Board (할 일 · 진행 중 · 완료)": "Sticky-note Task Board (To Do · In Progress · Done)",
  "일정 날씨 확인": "Weather for your events",
  "Google · iCloud 캘린더 가져오기": "Import from Google and iCloud calendars",
- "모아 캘린더 — 함께 쓰는 공유 캘린더 · 쪽지 · Task Board": "Moa Calendar — Shared calendar · Messages · Task Board",
- "가족, 친구, 팀의 일정을 한곳에서 모아보세요. 링크 하나로 초대하고, 일정은 실시간으로 공유하고, 할 일은 Task Board로, 대화는 쪽지로 함께하세요.": "Bring family, friends and team schedules together. Invite with one link, share schedules in real time, track to-dos on the Task Board and chat with direct messages.",
+ "모아 캘린더 — 함께 쓰는 공유 캘린더 · To Do List · 쪽지 · Task Board": "Moa Calendar — Shared calendar · To Do List · Messages · Task Board",
+ "가족, 친구, 팀의 일정을 한곳에서 모아보세요. 링크 하나로 초대하고, 일정은 실시간으로 공유하고, 할 일은 To Do List와 Task Board로, 대화는 쪽지로 함께하세요.": "Bring family, friends and team schedules together. Invite with one link, share schedules in real time, keep to-dos on the To Do List and Task Board, and talk with direct messages.",
  "모아 캘린더를 사용하려면 JavaScript를 켜 주세요.": "Please enable JavaScript to use Moa Calendar.",
  "일정부터 할 일, 대화까지 모아에서 함께": "Plans, to-dos and conversations — together in Moa",
- "공유 캘린더에 1:1 쪽지와 포스트잇 Task Board까지. 함께 쓰는 사람들과 필요한 건 모두 한곳에 모았어요.": "A shared calendar plus 1:1 messages and a sticky-note Task Board. Everything you need with the people you plan with, in one place.",
+ "공유 캘린더에 공유 To Do List, 1:1 쪽지, 포스트잇 Task Board까지. 함께 쓰는 사람들과 필요한 건 모두 한곳에 모았어요.": "A shared calendar plus a shared To Do List, 1:1 messages and a sticky-note Task Board. Everything you need with the people you share it with, in one place.",
  "캘린더를 함께 쓰는 사람에게 1:1 쪽지를 보내고, 상대가 읽었는지 바로 확인하세요.": "Send 1:1 messages to the people you share a calendar with and see when they have read them.",
  "할 일 · 진행 중 · 완료 보드에서 포스트잇 카드를 픽해서 옮기며 함께 진행 상황을 관리해요.": "Pick up sticky-note cards and move them across To Do, In Progress and Done to track progress together.",
  "실시간 공유 캘린더": "Real-time shared calendar",
@@ -893,7 +893,20 @@ Object.assign(english, {
  "카드 저장": "Save card",
  "새 카드를 추가했어요.": "Card added.",
  "카드를 수정했어요.": "Card updated.",
- "카드를 삭제했어요.": "Card deleted."
+ "카드를 삭제했어요.": "Card deleted.",
+ "할 일을 삭제했어요.": "To do deleted.",
+ "공유 To Do List": "Shared To Do List",
+ "언제까지 · 누가 · 무엇을 해야 하는지 목록으로 함께 정리하고, 날짜순 · 담당자순으로 정렬해요. 완료한 일은 월별로 모아 봐요.": "List who does what by when together, sort by date or person, and look back on finished items month by month.",
+ "공유 To Do List (언제까지 · 누가 · 무엇을, 날짜 · 담당자 정렬, 월별 완료 기록)": "Shared To Do List (by when · who · what, sort by date or person, monthly done history)",
+ "자주 묻는 질문": "Frequently asked questions",
+ "모아 캘린더는 무료인가요?": "Is Moa Calendar free?",
+ "네. 가입하면 공유 캘린더, To Do List, 쪽지함, Task Board를 모두 무료로 사용할 수 있어요.": "Yes. After signing up you can use the shared calendar, To Do List, messages and Task Board for free.",
+ "다른 사람과 캘린더나 To Do List를 어떻게 공유하나요?": "How do I share a calendar or To Do List with others?",
+ "초대 링크를 만들어 보내면 받은 사람이 로그인 후 같은 캘린더와 To Do List에 바로 참여해요. 편집 권한과 보기 전용 권한 중에서 고를 수 있어요.": "Create an invite link and send it. Once they sign in, they join the same calendar and To Do List right away. You can choose edit or view-only access.",
+ "달력 대신 To Do List로만 쓸 수 있나요?": "Can I use only the To Do List instead of the calendar?",
+ "네. 가입할 때 달력 모드와 To Do List 모드 중 시작 화면을 고를 수 있고, 메뉴에서 언제든 바꿀 수 있어요.": "Yes. When you sign up you choose whether to start in calendar mode or To Do List mode, and you can switch any time from the menu.",
+ "Google 캘린더나 iCloud 일정을 가져올 수 있나요?": "Can I bring in my Google Calendar or iCloud events?",
+ "네. 설정에서 Google 캘린더를 가져오거나 iCloud 캘린더를 연동해 기존 일정을 한곳에 모을 수 있어요.": "Yes. In Settings you can import Google Calendar or connect iCloud calendars to keep existing events in one place."
 });
 Object.assign(english, {
  // Workspaces

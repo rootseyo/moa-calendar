@@ -618,10 +618,15 @@ async function handleRequest(req,res){
    const icloudConn = await one("SELECT id, connection_status FROM calendar_connections WHERE user_id=$1 AND provider='icloud'", user.id).catch(()=>null);
    hasICloudCalendar = Boolean(icloudConn && icloudConn.connection_status === 'connected');
   }
-  return json({user:user?{id:user.id,accountKey:hash('moa-account:'+user.id).slice(0,32),name:user.name,linked,hasGoogleCalendar,hasICloudCalendar}:null,demo,providers:Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,Boolean(v.id&&(k==='kakao'||v.secret))]))});
+  return json({user:user?{id:user.id,accountKey:hash('moa-account:'+user.id).slice(0,32),name:user.name,viewMode:user.view_mode===undefined?'calendar':user.view_mode,linked,hasGoogleCalendar,hasICloudCalendar}:null,demo,providers:Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,Boolean(v.id&&(k==='kakao'||v.secret))]))});
  }
  if(p==='/api/me'&&req.method==='PATCH'){
  if(!user)fail(401,'로그인이 필요합니다.');const b=await body(req);
+ if(b.viewMode!==undefined&&b.name===undefined){
+  if(!['calendar','todo'].includes(b.viewMode))fail(400,'보기 모드를 확인해 주세요.');
+  await run('UPDATE users SET view_mode=$1,updated_at=now() WHERE id=$2',b.viewMode,user.id);
+  return json({user:{id:user.id,viewMode:b.viewMode}});
+ }
  const name=typeof b.name==='string'?b.name.trim():'';
  if(!validText(name,100)||/[\x00-\x1f\x7f]/.test(name))fail(400,'이름은 1~100자로 입력해 주세요.');
  await run('UPDATE users SET name=$1,updated_at=now() WHERE id=$2',name,user.id);

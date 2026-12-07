@@ -158,3 +158,16 @@ test('landing page shows the Task Board lane demo', () => {
  const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
  assert.match(sw, /req\.mode === 'navigate'/);
 });
+
+test('home advertises the To Do List and FAQ to search engines in every language', () => {
+ for (const [path, faqName] of [['/ko/', '모아 캘린더는 무료인가요?'], ['/en/', 'Is Moa Calendar free?'], ['/ja/', 'Moaカレンダーは無料ですか？']]) {
+  const body = request(path).body;
+  assert.match(body.match(/<title>(.*?)<\/title>/)[1], /To.Do List/);
+  const graph = JSON.parse(body.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
+  const faq = graph.find(node => node['@type'] === 'FAQPage');
+  assert.equal(faq.mainEntity.length, 4);
+  assert.equal(faq.mainEntity[0].name, faqName);
+  assert.ok(graph.find(node => node['@type'] === 'WebApplication').featureList.some(f => /To.Do List/.test(f)));
+ }
+ assert.match(request('/sitemap.xml').body, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+});
