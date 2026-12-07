@@ -213,6 +213,7 @@ export async function deleteUserAccount({ transaction, clients, broadcast, userI
     for (const calId of affectedCalendars) {
       broadcast(calId, 'presence');
       broadcast(calId, 'members');
+      broadcast(calId, 'change');
     }
   }
   return { ok: true, affectedCalendars: [...affectedCalendars] };

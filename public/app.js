@@ -1,5 +1,6 @@
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261127-board-v6';
-import { english } from './translations.js?v=20261127-board-v6';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261207-assignee-lanes';
+import { english, assigneeCopy } from './translations.js?v=20261207-assignee-lanes';
+import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261127-board-v6';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
@@ -68,6 +69,8 @@ let monthlyCollapsed=true;
 let month=new Date(new Date().getFullYear(),new Date().getMonth(),1), selected=dateKey(new Date());
 let viewMode='month'; // 'day' | 'week' | 'month'
 let showFreeSlots=false;
+let showAssigneeLanes=false, laneScrollKey='', laneScroll=0, assigneeFormRequest=0;
+const assigneeRosters=new Map();
 let selectedCalendarIds=new Set();
 let userCalendarColors={};
 let activeColorPickerCalId=null;
@@ -118,6 +121,11 @@ function saveSelectedCalendars(){
 function dateKey(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tr=s=>locale==='en'?(english[s]||s):s;
+const assigneeLanguage=(()=>{
+ try{if(!localStorage.getItem('moa_language')&&navigator.language.toLowerCase().startsWith('ja'))return 'ja';}catch{}
+ return locale;
+})();
+const laneCopy=assigneeCopy[assigneeLanguage];
 
 async function api(path,method='GET',data){
  if(sandboxMode&&sandboxStore){
@@ -127,7 +135,7 @@ async function api(path,method='GET',data){
  }
  const r=await fetch(path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
  const b=await r.json();
- if(!r.ok){if(r.status===401&&!path.startsWith('/auth/email/')){connection?.close();location.reload();}throw Object.assign(new Error(translateMessage(b.error||'요청에 실패했습니다.')),{status:r.status});}
+ if(!r.ok){if(r.status===401&&!path.startsWith('/auth/email/')){connection?.close();location.reload();}throw Object.assign(new Error(b.error===assigneeCopy.ko.invalid?laneCopy.invalid:translateMessage(b.error||'요청에 실패했습니다.')),{status:r.status});}
  return b;
 }
 
@@ -850,6 +858,7 @@ function renderShell(){
       
       <button type="button" class="calendar-feedback-btn" id="calendar-feedback-btn" aria-label="기능 개선 · 버그 제보" title="기능 개선 · 버그 제보"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>의견 · 버그 제보</span></button>
      </div>
+     <div class="assignee-view-actions" id="assignee-view-actions" hidden><button type="button" class="secondary" id="toggle-assignee-lanes" aria-pressed="false">${laneCopy.toggle}</button></div>
      <form id="quick-add-form" class="quick-add-form" autocomplete="off">
       <label class="sr-only" for="quick-add-input">${tr('빠른 일정 추가')}</label>
       <div class="quick-add-row">
@@ -924,6 +933,7 @@ function renderShell(){
  $('#open-schedule-share-btn').onclick=()=>{if(sandboxMode){toast(tr('공유 기능과 설정은 로그인 후 바로 사용할 수 있어요!'));return;}openScheduleShareDialog();};
  $('#open-poll-btn').onclick=()=>{if(sandboxMode){toast(tr('공유 기능과 설정은 로그인 후 바로 사용할 수 있어요!'));return;}openPollDialog();};
  $('#toggle-free-slots')?.addEventListener('click',()=>{showFreeSlots=!showFreeSlots;renderShell();renderCalendar();});
+ $('#toggle-assignee-lanes').onclick=()=>{showAssigneeLanes=!showAssigneeLanes;renderCalendar();};
  if($('#sandbox-signup-btn'))$('#sandbox-signup-btn').onclick=()=>exitSandboxToLogin();
  attachOnboardingTemplateHandlers();
  attachQuickAddHandlers();
@@ -1201,6 +1211,14 @@ function syncCalendarStreams(){
      await loadAllSelectedEvents();
      renderCalendar();
     }catch(e){if(e.status===403&&current?.id===calId)denyCalendarAccess(e.message);else toast(e.message);}
+   });
+   stream.addEventListener('members',()=>{
+    assigneeRosters.delete(calId);
+    if(current?.id===calId&&isAssigneeView())renderCalendar();
+    const form=$('#event-form');
+    if($('#event-dialog').open&&form.elements.calendar_id.value===calId){
+     loadEventAssignees(calId,form.elements.assignee_id.value);
+    }
    });
    if(isPrimary){
     connection=stream;
@@ -1915,6 +1933,11 @@ function renderCalendar(){
  };
  $('#workspace-root').dataset.currentView=viewMode;
  $('#workspace-root').dataset.hasCalendar=String(Boolean(current));
+ const laneActions=$('#assignee-view-actions');
+ laneActions.hidden=!current||sandboxMode||viewMode==='month';
+ $('#toggle-assignee-lanes').setAttribute('aria-pressed',String(isAssigneeView()));
+ const freeSlots=$('#toggle-free-slots');
+ if(freeSlots)freeSlots.hidden=isAssigneeView();
   renderMonthlyItems();
  renderDdayWidgets();
 
@@ -1922,7 +1945,8 @@ function renderCalendar(){
   $('#calendar').innerHTML=`<div class="empty-calendar">${emptyIcon}<h2>함께할 시간을 모아볼까요?</h2><p>첫 캘린더를 만들고 소중한 사람을 초대하세요.</p><button class="primary" id="first-calendar">첫 캘린더 만들기</button></div>`;
   $('#first-calendar').onclick=()=>$('#create-dialog').showModal();
  } else {
-  if(viewMode==='month') renderMonthView();
+  if(isAssigneeView()) renderAssigneeView();
+  else if(viewMode==='month') renderMonthView();
   else if(viewMode==='week') renderWeekView();
   else renderDayView();
 
@@ -2296,6 +2320,75 @@ function renderMonthView(){
    </div>
   </div>`;
  }).join('')}</div>`;
+}
+
+function isAssigneeView(){
+ return showAssigneeLanes&&!sandboxMode&&viewMode!=='month';
+}
+
+function getAssigneeRoster(id){
+ if(assigneeRosters.has(id))return assigneeRosters.get(id);
+ const roster={};
+ assigneeRosters.set(id,roster);
+ roster.promise=api('/api/calendars/'+id+'/members').then(members=>{
+  roster.members=members;
+ }).catch(()=>{
+  roster.failed=true;
+ }).then(()=>{
+  if(assigneeRosters.get(id)===roster&&current?.id===id&&isAssigneeView())renderCalendar();
+ });
+ return roster;
+}
+
+function renderAssigneeView(){
+ const container=$('#calendar');
+ if(!selectedCalendarIds.has(current.id)){
+  container.innerHTML='<p class="assignee-view-status">'+laneCopy.hiddenCalendar+'</p>';
+  return;
+ }
+ const roster=getAssigneeRoster(current.id);
+ if(!roster.members){
+  container.innerHTML='<div class="assignee-view-status" role="status">'+
+    (roster.failed?laneCopy.loadError+' <button type="button" class="secondary">'+laneCopy.retry+'</button>':laneCopy.loading)+'</div>';
+  if(roster.failed)container.querySelector('button').onclick=()=>{
+   assigneeRosters.delete(current.id);
+   renderCalendar();
+  };
+  return;
+ }
+ const period=lanePeriod(selected,viewMode==='week');
+ const key=[current.id,period.start,period.days].join('/');
+ const previous=container.querySelector('.assignee-timeline');
+ const priorScroll=previous&&key===laneScrollKey?previous.scrollLeft:null;
+ if(key!==laneScrollKey){
+  laneScroll=(period.offset+8/24)*period.dayWidth;
+  laneScrollKey=key;
+ }
+ const laneEvents=events.filter(event=>event.calendar_id===current.id);
+ const editable=!calendarIsReadOnly(current)&&navigator.onLine!==false;
+ container.innerHTML=renderAssigneeLanes({
+  period,members:roster.members,events:laneEvents,
+  copy:laneCopy,language:assigneeLanguage,editable,label:laneCopy.timeline+' · '+current.name,
+ });
+ const timeline=container.querySelector('.assignee-timeline');
+ timeline.scrollLeft=priorScroll??laneScroll;
+ timeline.onscroll=()=>{if(key===laneScrollKey)laneScroll=timeline.scrollLeft;};
+ if(editable)bindLaneDrag(timeline,laneEvents,period,saveLaneDrop);
+}
+
+async function saveLaneDrop(event,update){
+ try{
+  await api('/api/calendars/'+event.calendar_id+'/events/'+event.id,'PUT',{
+   title:event.title,start:update.start,end:update.end,color:event.color,
+   all_day:event.all_day,category:event.category||'',notes:event.notes||'',
+   version:event.version,assignee_id:update.assignee_id,
+  });
+  toast(laneCopy.saved);
+ }catch(error){
+  toast(error.status===409?laneCopy.conflict:error.message);
+ }
+ await loadAllSelectedEvents();
+ renderCalendar();
 }
 
 function renderWeekView(){
@@ -3063,6 +3156,41 @@ function setEventFormExpanded(expanded){
 function eventUsesAdvancedFields(e){
  return Boolean(e&&(e.category||e.location||e.notes||(e.color&&e.color!=='sage')||e.is_todo||e.is_dday||e.is_cancelled||e.reminder_enabled));
 }
+async function loadEventAssignees(calendarId,assigneeId){
+ const request=++assigneeFormRequest;
+ const form=$('#event-form');
+ const field=form.elements.assignee_id;
+ const status=$('#event-assignee-status');
+ const retry=$('#event-assignee-retry');
+ field.disabled=true;
+ status.textContent='';
+ retry.hidden=true;
+ $('#event-assignee-field').hidden=sandboxMode||!calendarId;
+ if(sandboxMode||!calendarId)return;
+ if(!assigneeRosters.get(calendarId)?.members)status.textContent=laneCopy.loading;
+ const roster=getAssigneeRoster(calendarId);
+ await roster.promise;
+ if(request!==assigneeFormRequest||form.elements.calendar_id.value!==calendarId)return;
+ if(assigneeRosters.get(calendarId)!==roster){
+  loadEventAssignees(calendarId,assigneeId);
+  return;
+ }
+ field.replaceChildren(new Option(laneCopy.unassigned,''));
+ status.textContent='';
+ if(roster.failed){
+  status.textContent=laneCopy.loadError;
+  retry.hidden=false;
+  retry.onclick=()=>{
+   assigneeRosters.delete(calendarId);
+   loadEventAssignees(calendarId,assigneeId);
+  };
+  return;
+ }
+ for(const member of roster.members)field.add(new Option(member.name,member.id));
+ field.value=roster.members.some(member=>member.id===assigneeId)?assigneeId:'';
+ field.disabled=calendarIsReadOnly(calendars.find(cal=>cal.id===calendarId))||Boolean(editing?.sync_pending);
+}
+
 function openEvent(event,defaultStart,defaultEnd,anchorElem,copying=false){
  if(!current)return;
  editing=event&&!copying?{...event}:null;
@@ -3088,11 +3216,12 @@ function openEvent(event,defaultStart,defaultEnd,anchorElem,copying=false){
 
  const calSelect=$('#event-calendar-select');
  const calSelectLabel=$('#event-calendar-select-label');
+ const newEventCalendar=isAssigneeView()&&!calendarIsReadOnly(current)?current:defaultCalendar();
  if(calSelect&&calSelectLabel){
   const writable=calendars.filter(c=>!calendarIsReadOnly(c));
   if(writable.length>0){
    calSelect.innerHTML=writable.map(c=>`<option value="${c.id}">${esc(c.name)}${c.role==='owner'?' (나)':''}</option>`).join('');
-   const targetId=editing?(editing.calendar_id||current.id):writable[0].id;
+   const targetId=editing?(editing.calendar_id||current.id):newEventCalendar.id;
    calSelect.value=targetId;
    calSelect.disabled=false;
    calSelectLabel.hidden=false;
@@ -3100,11 +3229,15 @@ function openEvent(event,defaultStart,defaultEnd,anchorElem,copying=false){
    calSelectLabel.hidden=true;
   }
  }
- const targetCal=editing?(calendars.find(c=>c.id===editing.calendar_id)||current):defaultCalendar();
+ const targetCal=editing?(calendars.find(c=>c.id===editing.calendar_id)||current):newEventCalendar;
  const readonly=calendarIsReadOnly(targetCal)||Boolean(editing?.sync_pending);
  $('#event-sync-status').textContent=editing?.sync_pending?(editing.sync_error||'iCloud에 캘린더 이동을 반영 중입니다. 잠시 후 다시 수정할 수 있어요.'):'';
  [...f.elements].forEach(el=>{if(['INPUT','SELECT','TEXTAREA'].includes(el.tagName))el.disabled=readonly;});
  if(calSelect&&readonly&&editing){calSelect.innerHTML=`<option value="${targetCal.id}">${esc(targetCal.name)}</option>`;calSelectLabel.hidden=false;}
+ $('#event-assignee-label').textContent=laneCopy.assignee;
+ $('#event-assignee-retry').textContent=laneCopy.retry;
+ calSelect.onchange=()=>loadEventAssignees(calSelect.value,null);
+ loadEventAssignees(calSelect.value,event?.calendar_id===calSelect.value?event.assignee_id:null);
  f.querySelector('[type=submit]').hidden=readonly;
  $('#event-repeat-options').hidden=Boolean(editing)||readonly;
  if($('#event-series-scope-wrap')){
@@ -3173,6 +3306,7 @@ $('#event-form').onsubmit=async e=>{
  const f=e.currentTarget;
  if(f.dataset.saving==='true')return;
  const b=Object.fromEntries(new FormData(f));
+ if(b.assignee_id==='')b.assignee_id=null;
  const isRepeating=!editing&&b.repeat_frequency&&b.repeat_frequency!=='none';
  if(isRepeating){
   b.repeat_count=Number(b.repeat_weeks);
@@ -4022,6 +4156,7 @@ async function denyCalendarAccess(message){
  connection?.close();connection=null;
  connected=false;events=[];sessions=[];current=null;calendars=[];dateNotes.clear();noteDrafts.clear();monthNotes.clear();monthNoteDrafts.clear();notesRequest++;monthNotesRequest++;
  selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;
+ assigneeRosters.clear();assigneeFormRequest++;showAssigneeLanes=false;laneScrollKey='';
  document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
  document.querySelectorAll('dialog form,#settings-page form').forEach(form=>form.reset());
  ['#agenda-list','#presence-list','#mobile-presence-list','#mobile-profile-calendars','#mobile-menu-calendars','#calendar-details-members','#calendar-details-invites'].forEach(id=>{const el=$(id);if(el)el.innerHTML='';});

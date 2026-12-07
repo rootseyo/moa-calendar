@@ -70,6 +70,14 @@ const syncEngine = createSyncEngine({
 calendarMoves=createCalendarMoveQueue({query,engine:syncEngine,broadcast});
 function fail(status,message) { throw Object.assign(new Error(message),{status}); }
 async function member(ident,user) { const m=await one("SELECT c.id, c.name, m.role FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN users u ON u.id=m.user_id WHERE (c.id=$1 OR c.slug=$1) AND m.user_id=$2 AND c.status='ACTIVE' AND u.status='ACTIVE'",ident,user.id); if(!m) fail(403,'이 캘린더에 접근할 권한이 없습니다.'); return m; }
+function calendarMembers(id) {
+ return all("SELECT u.id,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.calendar_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,u.name,u.id",id);
+}
+async function lockEventAssignee(client, calendarId, assigneeId) {
+ if(assigneeId===null)return;
+ const membership=await client.query('SELECT 1 FROM members WHERE calendar_id=$1 AND user_id=$2 FOR KEY SHARE',[calendarId,assigneeId]);
+ if(!membership.rowCount)fail(400,'담당자는 이 캘린더의 멤버여야 합니다.');
+}
 async function administratorTask(id,user,work){
  return transaction(async client=>{
   const mem=(await client.query("SELECT role FROM members WHERE calendar_id=$1 AND user_id=$2 FOR UPDATE",[id,user.id])).rows[0];
@@ -1597,7 +1605,7 @@ async function handleRequest(req,res){
  const calendar=await one('SELECT id,name,color,slug FROM calendars WHERE id=$1',id);
  const isGoogle=(await one("SELECT 1 FROM events WHERE calendar_id=$1 AND category='구글' LIMIT 1",id))!==undefined || Boolean(calendar?.name?.includes('Google') || calendar?.name?.includes('구글'));
  const isICloud=(await one("SELECT 1 FROM external_calendars WHERE calendar_id=$1 UNION SELECT 1 FROM events WHERE calendar_id=$1 AND category='iCloud' LIMIT 1",id).catch(()=>null))!==undefined || Boolean(calendar?.name?.includes('iCloud'));
- const members=await all('SELECT u.id,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.calendar_id=$1 ORDER BY CASE m.role WHEN \'owner\' THEN 0 ELSE 1 END,u.name,u.id',id);
+ const members=await calendarMembers(id);
  for(const person of members)person.sessions=[...clients.values()].filter(c=>c.calendar===id&&c.user.id===person.id).length;
  const invites=role==='owner'?await (async()=>{
   const inviteRows=await all('SELECT token AS id,role,expires,created_at,raw_token FROM invites WHERE calendar_id=$1 AND expires>$2 ORDER BY created_at DESC,token',id,Date.now());
@@ -1624,6 +1632,7 @@ async function handleRequest(req,res){
  await administratorTask(id,user,client=>client.query('UPDATE calendars SET name=$1,color=$2,updated_at=now() WHERE id=$3',[b.name.trim(),b.color,id]));
  broadcast(id,'calendar');return json({ok:true});
  }
+ if(kind==='members'&&req.method==='GET')return json(await calendarMembers(id));
  if(kind==='members'&&req.method==='DELETE'){
  if(role!=='owner')fail(403,'관리자만 참여자를 내보낼 수 있습니다.');const b=await body(req);
  if(typeof b.user_id!=='string'||b.user_id===user.id)fail(400,'관리자는 내보낼 수 없습니다.');
@@ -1636,7 +1645,7 @@ async function handleRequest(req,res){
   await client.query('INSERT INTO removed_members VALUES($1,$2,$3) ON CONFLICT(calendar_id,user_id) DO UPDATE SET removed_at=excluded.removed_at',[id,b.user_id,Date.now()]);
  });
  for(const [cid,c] of clients)if(c.calendar===id&&c.user.id===b.user_id){clients.delete(cid);c.res.write('event: access-revoked\ndata: {}\n\n');c.res.end();}
- broadcast(id,'presence');broadcast(id,'members');return json({ok:true});
+ broadcast(id,'presence');broadcast(id,'members');broadcast(id);return json({ok:true});
  }
  if(kind==='stream'&&req.method==='GET'){
  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive','X-Accel-Buffering':'no'});const cid=randomUUID();clients.set(cid,{id:cid,calendar:id,user,role,session:hash(cookies.session),res,joined:new Date().toISOString()});res.write('event: change\ndata: {}\n\n');broadcast(id,'presence');let checking=false,lastChecked=Date.now();
@@ -1742,6 +1751,8 @@ async function handleRequest(req,res){
   try{ranges=repeatEventRanges(b.start,b.end,{frequency,calendarType,count});}catch(e){fail(400,e.message);}
  }
  const targetId=req.method==='PUT'&&typeof b.calendar_id==='string'?b.calendar_id:id;
+ if(b.assignee_id!==undefined&&b.assignee_id!==null&&(typeof b.assignee_id!=='string'||!b.assignee_id))fail(400,'담당자는 이 캘린더의 멤버여야 합니다.');
+ const assigneeId=b.assignee_id===undefined?(targetId===id?(existing?.assignee_id??null):null):b.assignee_id;
  if(targetId!==id){
   await writeAccess(targetId,user);
   const externalIds=(await all('SELECT id FROM external_calendars WHERE calendar_id=ANY($1::text[])',[id,targetId])).map(ec=>ec.id);
@@ -1749,12 +1760,13 @@ async function handleRequest(req,res){
    await transaction(async client=>{
    const roles=(await client.query("SELECT calendar_id,role FROM members WHERE user_id=$1 AND calendar_id=ANY($2::text[]) FOR UPDATE",[user.id,[id,targetId]])).rows;
    if(roles.length!==2||roles.some(m=>m.role==='viewer'))fail(403,'두 캘린더의 편집 권한이 필요합니다.');
+   await lockEventAssignee(client,targetId,assigneeId);
    const locked=(await client.query('SELECT * FROM events WHERE id=$1 AND calendar_id=$2 FOR UPDATE',[eventId,id])).rows[0];
    if(!locked||locked.version!==b.version)fail(409,'일정이 변경되었습니다. 새로고침해 주세요.');
    const mapping=(await client.query('SELECT * FROM external_event_mappings WHERE local_event_id=$1 FOR UPDATE',[eventId])).rows[0];
    await client.query('INSERT INTO calendar_move_jobs(event_id,source_calendar_id,target_calendar_id,source_external_id,remote_url,remote_etag) VALUES($1,$2,$3,$4,$5,$6)',[eventId,id,targetId,mapping?.external_calendar_id||null,mapping?.external_object_url||null,mapping?.etag||null]);
    await client.query('DELETE FROM external_event_mappings WHERE local_event_id=$1',[eventId]);
-   await client.query('UPDATE events SET calendar_id=$1,title=$2,start=$3,"end"=$4,color=$5,notes=$6,category=$7,all_day=$8,is_todo=$9,completed=$10,reminder_enabled=$11,reminder_minutes=$12,is_dday=$13,is_cancelled=$14,location=$15,version=version+1 WHERE id=$16',[targetId,b.title.trim(),b.start,b.end,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,eventId]);
+   await client.query('UPDATE events SET calendar_id=$1,title=$2,start=$3,"end"=$4,color=$5,notes=$6,category=$7,all_day=$8,is_todo=$9,completed=$10,reminder_enabled=$11,reminder_minutes=$12,is_dday=$13,is_cancelled=$14,location=$15,version=version+1,assignee_id=$17 WHERE id=$16',[targetId,b.title.trim(),b.start,b.end,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,eventId,assigneeId]);
    });return true;
   });
   if(!lockedMove)fail(409,'iCloud 동기화가 진행 중입니다. 잠시 후 다시 이동해 주세요.');
@@ -1762,24 +1774,26 @@ async function handleRequest(req,res){
   broadcast(id);broadcast(targetId);return json({ok:true,moved:true,syncPending:!synced});
  }
  if(eventId){
-  let result;
-  if(b.series_scope==='future'&&existing?.series_id){
-   await run('UPDATE events SET title=$1,color=$2,notes=$3,category=$4,is_todo=$5,is_dday=$6,is_cancelled=$7,reminder_enabled=$8,reminder_minutes=$9,location=$10,updated_by=$11,version=version+1 WHERE calendar_id=$12 AND series_id=$13 AND start>=$14',b.title.trim(),b.color,b.notes,category,isTodo,isDday,isCancelled,reminderEnabled,reminderMinutes,location,user.id,id,existing.series_id,existing.start);
-   result=await run('UPDATE events SET title=$1,start=$2,"end"=$3,color=$4,notes=$5,category=$6,all_day=$9,is_todo=$10,completed=$11,reminder_enabled=$12,reminder_minutes=$13,is_dday=$14,is_cancelled=$15,location=$16,updated_by=$17,version=version+1 WHERE id=$7 AND calendar_id=$8',b.title.trim(),b.start,b.end,b.color,b.notes,category,eventId,id,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id);
-  }else{
-   result=await run('UPDATE events SET title=$1,start=$2,"end"=$3,color=$4,notes=$5,category=$6,all_day=$10,is_todo=$11,completed=$12,reminder_enabled=$13,reminder_minutes=$14,is_dday=$15,is_cancelled=$16,location=$17,updated_by=$18,version=version+1 WHERE id=$7 AND calendar_id=$8 AND version=$9',b.title.trim(),b.start,b.end,b.color,b.notes,category,eventId,id,b.version,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id);
-  }
-  if(!result.rowCount)fail(409,'일정이 변경되었습니다. 다시 확인해 주세요.');await syncTodoCard(eventId,user.id,existing.is_todo);syncEngine.pushLocalEventToExternal(eventId,'update',{calendarId:id,eventData:{id:eventId,title:b.title.trim(),start:b.start,end:b.end,all_day:allDay,notes:b.notes,location,version:existing.version+1}}).catch(e=>console.warn('Two-way sync update failed:',e.message));recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'update',summary:`'${b.title.trim()}' 일정을 수정했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'update',eventTitle:b.title.trim()}).catch(e=>console.warn('Activity push failed:',e.message));
+  await transaction(async client=>{
+   if(b.assignee_id!==undefined)await lockEventAssignee(client,id,assigneeId);
+   const result=await client.query('UPDATE events SET title=$1,start=$2,"end"=$3,color=$4,notes=$5,category=$6,all_day=$10,is_todo=$11,completed=$12,reminder_enabled=$13,reminder_minutes=$14,is_dday=$15,is_cancelled=$16,location=$17,updated_by=$18,version=version+1,assignee_id=$19 WHERE id=$7 AND calendar_id=$8 AND version=$9',[b.title.trim(),b.start,b.end,b.color,b.notes,category,eventId,id,b.version,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,assigneeId]);
+   if(!result.rowCount)fail(409,'일정이 변경되었습니다. 다시 확인해 주세요.');
+   if(b.series_scope==='future'&&existing.series_id){
+    await client.query('UPDATE events SET title=$1,color=$2,notes=$3,category=$4,is_todo=$5,is_dday=$6,is_cancelled=$7,reminder_enabled=$8,reminder_minutes=$9,location=$10,updated_by=$11,version=version+1,assignee_id=CASE WHEN $16 THEN $17 ELSE assignee_id END WHERE calendar_id=$12 AND series_id=$13 AND start>=$14 AND id<>$15',[b.title.trim(),b.color,b.notes,category,isTodo,isDday,isCancelled,reminderEnabled,reminderMinutes,location,user.id,id,existing.series_id,existing.start,eventId,b.assignee_id!==undefined,assigneeId]);
+   }
+  });
+  await syncTodoCard(eventId,user.id,existing.is_todo);syncEngine.pushLocalEventToExternal(eventId,'update',{calendarId:id,eventData:{id:eventId,title:b.title.trim(),start:b.start,end:b.end,all_day:allDay,notes:b.notes,location,version:existing.version+1}}).catch(e=>console.warn('Two-way sync update failed:',e.message));recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'update',summary:`'${b.title.trim()}' 일정을 수정했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'update',eventTitle:b.title.trim()}).catch(e=>console.warn('Activity push failed:',e.message));
  }
  else {
   let firstNewId=null;
   const seriesId=ranges.length>1?randomUUID():null;
   const recurrenceRule=ranges.length>1?JSON.stringify({frequency,calendarType,count}):null;
   await transaction(async client=>{
+   await lockEventAssignee(client,id,assigneeId);
    for(const range of ranges){
     const newId=randomUUID();
     if(!firstNewId)firstNewId=newId;
-    await client.query('INSERT INTO events(id,calendar_id,title,start,"end",color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by,series_id,recurrence_rule) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$19::jsonb)',[newId,id,b.title.trim(),range.start,range.end,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,seriesId,recurrenceRule]);
+    await client.query('INSERT INTO events(id,calendar_id,title,start,"end",color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by,series_id,recurrence_rule,assignee_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$19::jsonb,$20)',[newId,id,b.title.trim(),range.start,range.end,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,seriesId,recurrenceRule,assigneeId]);
     syncEngine.pushLocalEventToExternal(newId,'create',{calendarId:id,eventData:{id:newId,title:b.title.trim(),start:range.start,end:range.end,all_day:allDay,notes:b.notes,location}}).catch(e=>console.warn('Two-way sync create failed:',e.message));
    }
   });
