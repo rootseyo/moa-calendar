@@ -5,5 +5,5 @@ BEGIN;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS view_mode text CHECK (view_mode IN ('calendar','todo'));
 UPDATE users SET view_mode='calendar' WHERE view_mode IS NULL;
 
-INSERT INTO schema_migrations(version) VALUES(37) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES(41) ON CONFLICT DO NOTHING;
 COMMIT;

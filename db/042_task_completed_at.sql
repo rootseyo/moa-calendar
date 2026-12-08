@@ -26,5 +26,5 @@ CREATE TRIGGER task_board_cards_completed_at
 CREATE INDEX IF NOT EXISTS idx_task_board_cards_completed
   ON task_board_cards (calendar_id, completed_at DESC) WHERE status = 'done';
 
-INSERT INTO schema_migrations(version) VALUES(38) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES(42) ON CONFLICT DO NOTHING;
 COMMIT;
