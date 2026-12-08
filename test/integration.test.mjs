@@ -543,6 +543,36 @@ test('two-way iCloud moves durably retry destination sync and never re-delete th
  }finally{globalThis.fetch=originalFetch;}
 });
 
+test('removing a workspace member revokes their open streams and refreshes the others',async(t)=>{
+ if(!dbAvailable){if(t?.skip)t.skip('Database unavailable');return;}
+ const admin=await login('스트림관리자'),member=await login('스트림멤버');
+ const memberId=(await request('/api/me',{cookie:member})).data.user.id;
+ const team=(await request('/api/workspaces',{cookie:admin,method:'POST',data:{name:'Stream Team'}})).data;
+ const wsInvite=(await request(`/api/workspaces/${team.id}/invites`,{cookie:admin,method:'POST',data:{role:'member'}})).data;
+ assert.equal((await request(`/api/workspace-invites/${wsInvite.token}`,{cookie:member,method:'POST',data:{}})).status,200);
+ const cal=await request('/api/calendars',{cookie:admin,method:'POST',data:{name:'팀 근무표',workspace_id:team.id}});assert.equal(cal.status,201);
+ const base=`/api/calendars/${cal.data.id}`;
+ const inv=await request(base+'/invites',{cookie:admin,method:'POST',data:{role:'editor'}});
+ assert.equal((await request('/api'+new URL(inv.data.url).pathname,{cookie:member,method:'POST',data:{}})).status,200);
+
+ const memberStream=invoke(base+'/stream',{cookie:member});memberStream.start();await waitForChunk(memberStream.res);
+ const adminStream=invoke(base+'/stream',{cookie:admin});adminStream.start();await waitForChunk(adminStream.res);
+ try{
+  memberStream.res.text='';adminStream.res.text='';
+  const ended=new Promise(resolve=>memberStream.res.once('finish',resolve));
+  assert.equal((await request(`/api/workspaces/${team.id}/members/${encodeURIComponent(memberId)}`,{cookie:admin,method:'DELETE'})).status,200);
+  await ended;
+  assert.match(memberStream.res.text,/event: access-revoked/);
+  assert.doesNotMatch(memberStream.res.text,/session-ended/);
+  const events=[...adminStream.res.text.matchAll(/event: (\S+)\ndata: (.*)\n/g)];
+  assert.deepEqual(events.map(m=>m[1]),['presence','members','change']);
+  assert.deepEqual(JSON.parse(events[0][2]).map(p=>p.name),['스트림관리자'],'presence no longer lists the removed member');
+  assert.equal((await request(base+'/events',{cookie:member})).status,403);
+ }finally{
+  for(const s of [memberStream,adminStream]){s.req.emit('close');s.res.emit('close');}
+ }
+});
+
 test('workspace API: personal workspace by default, team invites, roles, guest limits and removal',async(t)=>{
  if(!dbAvailable){if(t?.skip)t.skip('Database unavailable');return;}
  const admin=await login('워크스페이스관리자'),member=await login('워크스페이스멤버');
