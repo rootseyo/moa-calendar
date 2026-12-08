@@ -69,8 +69,8 @@ export function computeFreeSlots({ events = [], dates = [], startHour = 9, endHo
 function formatOptionLabel(startTime, endTime) {
   const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
   const datePart = String(startTime || '').slice(0, 10);
-  const d = new Date(`${datePart}T12:00:00`);
-  const dayLabel = Number.isNaN(d.getTime()) ? datePart : `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS[d.getDay()]})`;
+  const d = new Date(`${datePart}T00:00:00Z`);
+  const dayLabel = Number.isNaN(d.getTime()) ? datePart : `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${WEEKDAYS[d.getUTCDay()]})`;
   const sTime = String(startTime || '').slice(11, 16);
   const eTime = String(endTime || '').slice(11, 16);
   return { dayLabel, timeRange: `${sTime} – ${eTime}` };

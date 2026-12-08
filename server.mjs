@@ -4,7 +4,20 @@ import { db, query, transaction } from './db.mjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { servePublicPage } from './public-pages.mjs';
 import { GOOGLE_CALENDAR_LIST_SCOPE, GOOGLE_CALENDAR_SCOPE, hasCalendarScope, encryptToken, decryptToken, encryptSecret, decryptSecret, safeReturnPath } from './google-tokens.mjs';
-import { EVENT_COLORS, isValidLocalDateTime, weeklyEventRanges, repeatEventRanges } from './public/event-utils.js';
+import { EVENT_COLORS, isValidLocalDateTime, weeklyEventRanges, repeatEventRanges, repeatUtcEventRanges } from './public/event-utils.js';
+import {
+  DEFAULT_TIMEZONE,
+  isValidTimeZone,
+  normalizeTimeZone,
+  resolveTimeZone,
+  todayInTimeZone,
+  dayRangeUtc,
+  addDaysToDateString,
+  parseToUtcDate,
+  isValidDateString,
+  formatDateValue,
+  projectEventToTimeZone,
+} from './public/timezone.js';
 import { WEATHER_PRESET_LOCATIONS, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl, getWeatherInfo } from './public/weather.js';
 import { discoverICloudCalendars, hexToClosestDwmColor } from './caldav.mjs';
 import { createSyncEngine } from './caldav-sync.mjs';
@@ -38,7 +51,7 @@ import {
 } from './messages-and-tasks.mjs';
 import { formatIcsCalendar } from './ical.mjs';
 import { listShareLinks, createShareLink, updateShareLink, revokeShareLink, deleteShareLink, loadCustomerLink, recordLinkView, monthWindow, loadLinkEvents, loadIcsEvents, loadAssigneeNames, pickLanguage, renderCustomerSharePage, renderCustomerShareGone, renderEventsSection, shareLinkCsp, createShareStreamHub, setWorkspaceLogo, clearWorkspaceLogo, workspaceLogoInfo, todayIn } from './customer-shares.mjs';
-import { listWorkspaces, createWorkspace, getWorkspace, renameWorkspace, createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite, updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor, transferCalendarOwnership, joinCalendarWorkspaceAsGuest } from './workspaces.mjs';
+import { listWorkspaces, createWorkspace, getWorkspace, updateWorkspace, renameWorkspace, createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite, updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor, transferCalendarOwnership, joinCalendarWorkspaceAsGuest } from './workspaces.mjs';
 import {
   getVapidPublicKey,
   savePushSubscription,
@@ -46,6 +59,7 @@ import {
   sendPushToUser,
   notifyCalendarActivity,
   buildDailyBriefingMessage,
+  getDateAndTimeInTimeZone,
   getKstDateAndTime,
   startReminderWorker
 } from './push-notifications.mjs';
@@ -73,7 +87,7 @@ const syncEngine = createSyncEngine({
 });
 calendarMoves=createCalendarMoveQueue({query,engine:syncEngine,broadcast});
 function fail(status,message) { throw Object.assign(new Error(message),{status}); }
-async function member(ident,user) { const m=await one("SELECT c.id, c.name, m.role FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN users u ON u.id=m.user_id WHERE (c.id=$1 OR c.slug=$1) AND m.user_id=$2 AND c.status='ACTIVE' AND u.status='ACTIVE'",ident,user.id); if(!m) fail(403,'이 캘린더에 접근할 권한이 없습니다.'); return m; }
+async function member(ident,user) { const m=await one("SELECT c.id, c.name, m.role, w.timezone AS workspace_timezone FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN users u ON u.id=m.user_id LEFT JOIN workspaces w ON w.id=c.workspace_id WHERE (c.id=$1 OR c.slug=$1) AND m.user_id=$2 AND c.status='ACTIVE' AND u.status='ACTIVE'",ident,user.id); if(!m) fail(403,'이 캘린더에 접근할 권한이 없습니다.'); return m; }
 function calendarMembers(id) {
  return all("SELECT u.id,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.calendar_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,u.name,u.id",id);
 }
@@ -180,60 +194,67 @@ async function ensureDefaultCalendar(client,userId,name='내 캘린더'){
 }
 async function loadShareWithEvents(shareToken){
  const share=await one(`
-  SELECT s.*, u.name as owner_name, c.name as calendar_name
+  SELECT s.*, u.name as owner_name, u.timezone as owner_timezone, c.name as calendar_name, w.timezone as workspace_timezone
   FROM schedule_shares s
   JOIN users u ON u.id = s.user_id
   LEFT JOIN calendars c ON c.id = s.calendar_id
+  LEFT JOIN workspaces w ON w.id = c.workspace_id
   WHERE s.token = $1
  `,shareToken);
- if(!share)return {share:null,isExpired:false,isRevoked:false,events:[]};
+ if(!share)return {share:null,isExpired:false,isRevoked:false,events:[],timeZone:DEFAULT_TIMEZONE};
+ const timeZone=normalizeTimeZone(share.workspace_timezone||share.owner_timezone,DEFAULT_TIMEZONE);
  const isExpired=Boolean(share.expires_at&&new Date(share.expires_at)<new Date());
  const isRevoked=Boolean(share.is_revoked);
- if(isExpired||isRevoked)return {share,isExpired,isRevoked,events:[]};
+ if(isExpired||isRevoked)return {share:{...share,workspace_timezone:timeZone},isExpired,isRevoked,events:[],timeZone};
  const targetDateStr=share.target_date instanceof Date
   ?share.target_date.toISOString().slice(0,10)
   :String(share.target_date).slice(0,10);
- let rangeStart,rangeEnd;
+ let fromDate,toDateExclusive;
  if(share.period==='day'){
-  rangeStart=`${targetDateStr}T00:00:00`;
-  rangeEnd=`${targetDateStr}T23:59:59`;
+  fromDate=targetDateStr;
+  toDateExclusive=addDaysToDateString(targetDateStr,1);
  }else if(share.period==='week'){
-  const {monStr,sunStr}=getWeekRange(targetDateStr);
-  rangeStart=`${monStr}T00:00:00`;
-  rangeEnd=`${sunStr}T23:59:59`;
+  const {monStr,nextMonStr}=getWeekRange(targetDateStr);
+  fromDate=monStr;
+  toDateExclusive=nextMonStr;
  }else{
-  const {firstDay,lastDay}=getMonthRange(targetDateStr);
-  rangeStart=`${firstDay}T00:00:00`;
-  rangeEnd=`${lastDay}T23:59:59`;
+  const {firstDay,nextMonthFirstDay}=getMonthRange(targetDateStr);
+  fromDate=firstDay;
+  toDateExclusive=nextMonthFirstDay;
  }
+ const {startIso:rangeStartUtc,endIso:rangeEndUtc}=dayRangeUtc(fromDate,toDateExclusive,timeZone);
  let events=[];
  if(share.calendar_id){
   events=await all(`
-   SELECT e.*
+   SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date
    FROM events e
    JOIN calendars c ON c.id=e.calendar_id
    WHERE e.calendar_id = $1
-     AND e.start <= $2
-     AND e.end >= $3
+     AND (
+       (e.all_day AND e.start_date < $3::date AND e.end_date > $2::date)
+       OR (NOT e.all_day AND e.start_at < $5::timestamptz AND e.end_at > $4::timestamptz)
+     )
      AND (e.is_cancelled IS NOT TRUE)
      AND c.status = 'ACTIVE'
-   ORDER BY e.start, e.title
-  `,share.calendar_id,rangeEnd,rangeStart);
+   ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)), e.title
+  `,share.calendar_id,fromDate,toDateExclusive,rangeStartUtc,rangeEndUtc,timeZone);
  }else{
   events=await all(`
-   SELECT e.*
+   SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date
    FROM events e
    JOIN members m ON m.calendar_id = e.calendar_id
    JOIN calendars c ON c.id = e.calendar_id
    WHERE m.user_id = $1
-     AND e.start <= $2
-     AND e.end >= $3
+     AND (
+       (e.all_day AND e.start_date < $3::date AND e.end_date > $2::date)
+       OR (NOT e.all_day AND e.start_at < $5::timestamptz AND e.end_at > $4::timestamptz)
+     )
      AND (e.is_cancelled IS NOT TRUE)
      AND c.status = 'ACTIVE'
-   ORDER BY e.start, e.title
-  `,share.user_id,rangeEnd,rangeStart);
+   ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)), e.title
+  `,share.user_id,fromDate,toDateExclusive,rangeStartUtc,rangeEndUtc,timeZone);
  }
- return {share,isExpired:false,isRevoked:false,events};
+ return {share:{...share,workspace_timezone:timeZone},isExpired:false,isRevoked:false,events:events.map(ev=>projectEventToTimeZone(ev,timeZone)),timeZone};
 }
 async function body(req,limit=16000) { let s=''; for await(const c of req) {s+=c;if(s.length>limit)fail(413,'요청이 너무 큽니다.');} try{return JSON.parse(s||'{}');}catch{fail(400,'잘못된 요청입니다.');} }
 // Public customer share links (/s/:token). Returns false when the token is not a customer link,
@@ -251,12 +272,13 @@ async function serveCustomerLink({req,res,url,token:linkToken,part}){
   else{res.writeHead(410,{'Content-Type':'text/plain; charset=utf-8'});res.end(head?undefined:'Gone');}
   return true;
  }
- const today=todayIn();
+ const tz=normalizeTimeZone(link.workspace_timezone,DEFAULT_TIMEZONE);
+ const today=todayIn(tz);
  if(part==='calendar.ics'){
-  const events=await loadIcsEvents({all,link,today});
+  const events=await loadIcsEvents({all,link,today,timeZone:tz});
   const name=link.workspace_kind==='team'?`${link.workspace_name} · ${link.label}`:link.label;
   res.writeHead(200,{'Content-Type':'text/calendar; charset=utf-8','Cache-Control':'private, max-age=300','Content-Disposition':'inline; filename="schedule.ics"'});
-  res.end(head?undefined:formatIcsCalendar({name,events}));
+  res.end(head?undefined:formatIcsCalendar({name,events,timeZone:tz}));
   return true;
  }
  if(part==='logo'){
@@ -287,16 +309,16 @@ async function serveCustomerLink({req,res,url,token:linkToken,part}){
  }
  const requested=url.searchParams.get('m');
  const window=monthWindow(link,requested,today);
- const [events,assigneeNames]=await Promise.all([loadLinkEvents({all,link,from:window.from,toExclusive:window.toExclusive}),loadAssigneeNames({all,link})]);
+ const [events,assigneeNames]=await Promise.all([loadLinkEvents({all,link,from:window.from,toExclusive:window.toExclusive,timeZone:tz}),loadAssigneeNames({all,link})]);
  if(part==='events'){
   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
-  res.end(head?undefined:renderEventsSection({link,events,assigneeNames,window,lang}));
+  res.end(head?undefined:renderEventsSection({link,events,assigneeNames,window,lang,timeZone:tz}));
   return true;
  }
  if(!head)recordLinkView({run,linkId:link.id}).catch(e=>console.warn('Share link view count failed:',e.message));
  const langParam=['en','ko','ja'].includes(url.searchParams.get('lang'))?url.searchParams.get('lang'):'';
  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Vary':'Cookie, Accept-Language'});
- res.end(head?undefined:renderCustomerSharePage({link,events,assigneeNames,window,lang,origin,langParam,explicitMonth:Boolean(requested)||window.month!==today.slice(0,7)}));
+ res.end(head?undefined:renderCustomerSharePage({link,events,assigneeNames,window,lang,origin,langParam,explicitMonth:Boolean(requested)||window.month!==today.slice(0,7),timeZone:tz,today}));
  return true;
 }
 const validText = (v,max=100) => typeof v==='string' && v.trim().length>0 && v.length<=max;
@@ -319,7 +341,8 @@ async function handleRequest(req,res){
  if(p==='/api/weather'&&req.method==='GET'){
   const lat=Number(url.searchParams.get('lat')??37.5665);
   const lon=Number(url.searchParams.get('lon')??126.9780);
-  const tz=String(url.searchParams.get('timezone')||'Asia/Seoul').trim()||'Asia/Seoul';
+  const rawTz=String(url.searchParams.get('timezone')||'').trim();
+  const tz=rawTz==='auto'?'auto':normalizeTimeZone(rawTz,DEFAULT_TIMEZONE);
   if(!Number.isFinite(lat)||lat<-90||lat>90||!Number.isFinite(lon)||lon<-180||lon>180)fail(400,'위치 좌표를 확인해 주세요.');
   const cacheKey=`${lat.toFixed(3)},${lon.toFixed(3)},${tz}`;
   const cached=weatherForecastCache.get(cacheKey);
@@ -381,7 +404,7 @@ async function handleRequest(req,res){
    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
    return res.end(req.method === 'HEAD' ? undefined : '구독 캘린더를 찾을 수 없습니다.');
   }
-  const icsBody = formatIcsCalendar({ name: feedData.calendarName || '모아 캘린더', events: feedData.events });
+  const icsBody = formatIcsCalendar({ name: feedData.calendarName || '모아 캘린더', events: feedData.events, timeZone: feedData.timeZone });
   res.writeHead(200, {
    'Content-Type': 'text/calendar; charset=utf-8',
    'Cache-Control': 'private, max-age=300',
@@ -397,7 +420,7 @@ async function handleRequest(req,res){
  const shareIcsRoute = p.match(/^\/(?:s|share)\/([a-zA-Z0-9_-]+)\/calendar\.ics$/);
  if (shareIcsRoute && ['GET', 'HEAD'].includes(req.method)) {
   const shareToken = shareIcsRoute[1];
-  const { share, isExpired, isRevoked, events } = await loadShareWithEvents(shareToken);
+  const { share, isExpired, isRevoked, events, timeZone } = await loadShareWithEvents(shareToken);
   if (!share) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end(req.method === 'HEAD' ? undefined : '공유 일정을 찾을 수 없습니다.');
@@ -412,7 +435,7 @@ async function handleRequest(req,res){
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end(req.method === 'HEAD' ? undefined : '일정을 찾을 수 없습니다.');
   }
-  const icsBody = formatIcsCalendar({ name: share.title || '모아 캘린더', events: targetEvents });
+  const icsBody = formatIcsCalendar({ name: share.title || '모아 캘린더', events: targetEvents, timeZone });
   res.writeHead(200, {
     'Content-Type': 'text/calendar; charset=utf-8',
     'Content-Disposition': 'attachment; filename="moa-schedule.ics"',
@@ -423,7 +446,7 @@ async function handleRequest(req,res){
  const shareViewRoute = p.match(/^\/(?:s|share)\/([a-zA-Z0-9_-]+)$/);
  if (shareViewRoute && ['GET', 'HEAD'].includes(req.method)) {
   const shareToken = shareViewRoute[1];
-  const { share, isExpired, isRevoked, events } = await loadShareWithEvents(shareToken);
+  const { share, isExpired, isRevoked, events, timeZone } = await loadShareWithEvents(shareToken);
 
   if (!share) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -496,7 +519,7 @@ async function handleRequest(req,res){
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
-  return res.end(req.method === 'HEAD' ? undefined : renderSharedScheduleHtml({ share, events, origin }));
+  return res.end(req.method === 'HEAD' ? undefined : renderSharedScheduleHtml({ share, events, origin, timeZone }));
  }
  const pollVoteRoute = p.match(/^\/poll\/([a-zA-Z0-9_-]+)\/vote$/);
  if (pollVoteRoute && req.method === 'POST') {
@@ -694,22 +717,36 @@ async function handleRequest(req,res){
    const icloudConn = await one("SELECT id, connection_status FROM calendar_connections WHERE user_id=$1 AND provider='icloud'", user.id).catch(()=>null);
    hasICloudCalendar = Boolean(icloudConn && icloudConn.connection_status === 'connected');
   }
-  return json({user:user?{id:user.id,accountKey:hash('moa-account:'+user.id).slice(0,32),name:user.name,viewMode:user.view_mode===undefined?'calendar':user.view_mode,linked,hasGoogleCalendar,hasICloudCalendar}:null,demo,providers:Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,Boolean(v.id&&(k==='kakao'||v.secret))]))});
+  return json({user:user?{id:user.id,accountKey:hash('moa-account:'+user.id).slice(0,32),name:user.name,timezone:user.timezone||null,viewMode:user.view_mode===undefined?'calendar':user.view_mode,linked,hasGoogleCalendar,hasICloudCalendar}:null,demo,providers:Object.fromEntries(Object.entries(providers).map(([k,v])=>[k,Boolean(v.id&&(k==='kakao'||v.secret))]))});
  }
  if(p==='/api/me'&&req.method==='PATCH'){
  if(!user)fail(401,'로그인이 필요합니다.');const b=await body(req);
- if(b.viewMode!==undefined&&b.name===undefined){
+ if(b.timezone!==undefined&&b.name===undefined&&b.viewMode===undefined){
+  const nextTz=(b.timezone===null||b.timezone==='')?null:b.timezone;
+  if(nextTz!==null&&!isValidTimeZone(nextTz))fail(400,'올바른 시간대를 선택해 주세요.');
+  await run('UPDATE users SET timezone=$1,updated_at=now() WHERE id=$2',nextTz,user.id);
+  for(const c of clients.values())if(c.user.id===user.id){c.user={...c.user,timezone:nextTz};c.res.write('event: profile\ndata: {}\n\n');}
+  return json({user:{id:user.id,timezone:nextTz}});
+ }
+ if(b.viewMode!==undefined&&b.name===undefined&&b.timezone===undefined){
   if(!['calendar','todo'].includes(b.viewMode))fail(400,'보기 모드를 확인해 주세요.');
   await run('UPDATE users SET view_mode=$1,updated_at=now() WHERE id=$2',b.viewMode,user.id);
   return json({user:{id:user.id,viewMode:b.viewMode}});
  }
  const name=typeof b.name==='string'?b.name.trim():'';
  if(!validText(name,100)||/[\x00-\x1f\x7f]/.test(name))fail(400,'이름은 1~100자로 입력해 주세요.');
- await run('UPDATE users SET name=$1,updated_at=now() WHERE id=$2',name,user.id);
+ let nextTz=user.timezone||null;
+ if(b.timezone!==undefined){
+  nextTz=(b.timezone===null||b.timezone==='')?null:b.timezone;
+  if(nextTz!==null&&!isValidTimeZone(nextTz))fail(400,'올바른 시간대를 선택해 주세요.');
+  await run('UPDATE users SET name=$1,timezone=$2,updated_at=now() WHERE id=$3',name,nextTz,user.id);
+ }else{
+  await run('UPDATE users SET name=$1,updated_at=now() WHERE id=$2',name,user.id);
+ }
  const affected=await all('SELECT calendar_id FROM members WHERE user_id=$1',user.id);
- for(const c of clients.values())if(c.user.id===user.id){c.user={...c.user,name};c.res.write('event: profile\ndata: {}\n\n');}
+ for(const c of clients.values())if(c.user.id===user.id){c.user={...c.user,name,timezone:nextTz};c.res.write('event: profile\ndata: {}\n\n');}
  for(const c of affected){broadcast(c.calendar_id,'presence');broadcast(c.calendar_id,'members');}
- return json({user:{id:user.id,name}});
+ return json({user:{id:user.id,name,timezone:nextTz}});
  }
  if(p==='/api/me'&&req.method==='DELETE'){
   if(!user)fail(401,'로그인이 필요합니다.');
@@ -893,29 +930,41 @@ async function handleRequest(req,res){
  }
  if(p==='/api/push/briefing/test'&&req.method==='POST'){
   const pref=await one('SELECT location_name, latitude, longitude FROM daily_briefing_preferences WHERE user_id=$1',user.id).catch(()=>null);
-  const {dateStr:todayKst}=getKstDateAndTime();
-  const todayEvents=await all(
-   `SELECT e.title, e.start, e.all_day FROM events e
+  const wsRow=await one('SELECT timezone FROM workspaces WHERE personal_user_id=$1',user.id).catch(()=>null);
+  const userTz=normalizeTimeZone(user.timezone||wsRow?.timezone,DEFAULT_TIMEZONE);
+  const {dateStr:todayLocal}=getDateAndTimeInTimeZone(userTz);
+  const tomorrowLocal=addDaysToDateString(todayLocal,1);
+  const {startIso:dayStartUtc,endIso:dayEndUtc}=dayRangeUtc(todayLocal,tomorrowLocal,userTz);
+  const rawTodayEvents=await all(
+   `SELECT e.title, e.start, e."end", e.start_at, e.end_at,
+           to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date,
+           e.all_day FROM events e
     JOIN members m ON m.calendar_id=e.calendar_id JOIN calendars c ON c.id=e.calendar_id
     WHERE m.user_id=$1 AND c.status='ACTIVE' AND (e.is_cancelled IS NOT TRUE)
-      AND e.start<=$2 AND e."end">=$3
-    ORDER BY e.all_day DESC, e.start ASC LIMIT 20`,
-   user.id,`${todayKst}T23:59:59`,`${todayKst}T00:00:00`
+      AND (
+        (e.all_day AND e.start_date<$3::date AND e.end_date>$2::date)
+        OR (NOT e.all_day AND e.start_at<$5::timestamptz AND e.end_at>$4::timestamptz)
+      )
+    ORDER BY e.all_day DESC, COALESCE(e.start_at,(e.start_date::timestamp AT TIME ZONE $6)) ASC LIMIT 20`,
+   user.id,todayLocal,tomorrowLocal,dayStartUtc,dayEndUtc,userTz
   );
+  const todayEvents=rawTodayEvents.map(ev=>projectEventToTimeZone(ev,userTz));
   const ddayRow=await one(
-   `SELECT e.title, e.start FROM events e
+   `SELECT e.title, e.start, e.start_at, to_char(e.start_date,'YYYY-MM-DD') AS start_date, e.all_day FROM events e
     JOIN members m ON m.calendar_id=e.calendar_id JOIN calendars c ON c.id=e.calendar_id
-    WHERE m.user_id=$1 AND c.status='ACTIVE' AND (e.is_cancelled IS NOT TRUE) AND e.is_dday=true AND substr(e.start,1,10)>=$2
-    ORDER BY e.start ASC LIMIT 1`,
-   user.id,todayKst
+    WHERE m.user_id=$1 AND c.status='ACTIVE' AND (e.is_cancelled IS NOT TRUE) AND e.is_dday=true
+      AND ((e.all_day AND e.start_date>=$2::date) OR (NOT e.all_day AND e.start_at>=$3::timestamptz))
+    ORDER BY COALESCE(e.start_at,(e.start_date::timestamp AT TIME ZONE $4)) ASC LIMIT 1`,
+   user.id,todayLocal,dayStartUtc,userTz
   );
   let nearestDday=null;
   if(ddayRow){
-   const dDate=String(ddayRow.start).slice(0,10);
-   const diffDays=Math.round((Date.parse(`${dDate}T00:00:00Z`)-Date.parse(`${todayKst}T00:00:00Z`))/86400000);
+   const projected=projectEventToTimeZone(ddayRow,userTz);
+   const dDate=String(projected.start_date||projected.start).slice(0,10);
+   const diffDays=Math.round((Date.parse(`${dDate}T00:00:00Z`)-Date.parse(`${todayLocal}T00:00:00Z`))/86400000);
    if(diffDays>=0&&diffDays<=365)nearestDday={title:ddayRow.title,diffDays};
   }
-  const weatherToday=await fetchTodayWeatherSummary({latitude:pref?.latitude??37.5665,longitude:pref?.longitude??126.9780,date:todayKst}).catch(()=>null);
+  const weatherToday=await fetchTodayWeatherSummary({latitude:pref?.latitude??37.5665,longitude:pref?.longitude??126.9780,date:todayLocal,timeZone:userTz}).catch(()=>null);
   const payload=buildDailyBriefingMessage({todayEvents,weatherToday,nearestDday,locationName:pref?.location_name||'서울'});
   const result=await sendPushToUser({all,run},user.id,payload);
   return json({ok:true,sentCount:result.sentCount,preview:payload.body});
@@ -1133,17 +1182,23 @@ async function handleRequest(req,res){
   const period = b.period;
   if(!['day', 'week', 'month'].includes(period)) fail(400, '공유 기간(하루, 일주일, 이번 달)을 확인해 주세요.');
 
-  let targetDate = b.target_date;
-  if(!targetDate || typeof targetDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-    targetDate = new Date().toISOString().slice(0, 10);
-  }
-
   let calendarId = b.calendar_id;
+  let shareTz = user.timezone || null;
   if(calendarId && calendarId !== 'all') {
-    const m = await one('SELECT 1 FROM members WHERE calendar_id=$1 AND user_id=$2', calendarId, user.id);
+    const m = await one('SELECT w.timezone FROM members m JOIN calendars c ON c.id=m.calendar_id LEFT JOIN workspaces w ON w.id=c.workspace_id WHERE m.calendar_id=$1 AND m.user_id=$2', calendarId, user.id);
     if(!m) fail(404, '캘린더를 찾을 수 없습니다.');
+    shareTz = shareTz || m.timezone;
   } else {
     calendarId = null;
+    if (!shareTz) {
+      const ws = await one('SELECT timezone FROM workspaces WHERE personal_user_id=$1', user.id).catch(()=>null);
+      shareTz = ws?.timezone || null;
+    }
+  }
+
+  let targetDate = b.target_date;
+  if(!targetDate || typeof targetDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    targetDate = todayInTimeZone(normalizeTimeZone(shareTz, DEFAULT_TIMEZONE));
   }
 
   let title = typeof b.title === 'string' ? b.title.trim() : '';
@@ -1214,16 +1269,22 @@ async function handleRequest(req,res){
         targetCalId = id;
       }
     }
-    const existingRows = (await client.query('SELECT title, start, "end" FROM events WHERE calendar_id=$1', [targetCalId])).rows;
-    const seen = new Set(existingRows.map(r => `${r.title}\u0000${r.start}\u0000${r.end}`));
+    const existingRows = (await client.query(`SELECT title, start, "end", start_at, end_at, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(end_date,'YYYY-MM-DD') AS end_date, all_day FROM events WHERE calendar_id=$1`, [targetCalId])).rows;
+    const eventKey = r => r.all_day ? `${r.title}\u0000d:${r.start_date||String(r.start).slice(0,10)}\u0000${r.end_date||String(r.end).slice(0,10)}` : `${r.title}\u0000t:${r.start_at?new Date(r.start_at).toISOString():r.start}\u0000${r.end_at?new Date(r.end_at).toISOString():r.end}`;
+    const seen = new Set(existingRows.map(eventKey));
     let importedCount = 0, skippedCount = 0;
     for(const ev of sharedEvents){
-      const key = `${ev.title}\u0000${ev.start}\u0000${ev.end}`;
+      const key = eventKey(ev);
       if(seen.has(key)){ skippedCount++; continue; }
       seen.add(key);
+      const isAllDay = Boolean(ev.all_day);
+      const sDate = isAllDay ? (ev.start_date || String(ev.start).slice(0, 10)) : null;
+      const eDate = isAllDay ? (ev.end_date || String(ev.end).slice(0, 10)) : null;
+      const sAt = isAllDay ? null : (ev.start_at || parseToUtcDate(ev.start, share.workspace_timezone || DEFAULT_TIMEZONE).toISOString());
+      const eAt = isAllDay ? null : (ev.end_at || parseToUtcDate(ev.end, share.workspace_timezone || DEFAULT_TIMEZONE).toISOString());
       await client.query(
-        'INSERT INTO events(id,calendar_id,title,start,"end",all_day,color,category,notes,location,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,10,$13,false)',
-        [randomUUID(), targetCalId, ev.title, ev.start, ev.end, Boolean(ev.all_day), EVENT_COLORS.includes(ev.color)?ev.color:'sage', ev.category||'', ev.notes||'', String(ev.location||'').slice(0,200), Boolean(ev.is_todo), Boolean(ev.completed), Boolean(ev.is_dday)]
+        'INSERT INTO events(id,calendar_id,title,start,"end",start_at,end_at,start_date,end_date,all_day,color,category,notes,location,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,false,10,$17,false)',
+        [randomUUID(), targetCalId, ev.title, isAllDay?`${sDate}T00:00`:sAt, isAllDay?`${eDate}T00:00`:eAt, sAt, eAt, sDate, eDate, isAllDay, EVENT_COLORS.includes(ev.color)?ev.color:'sage', ev.category||'', ev.notes||'', String(ev.location||'').slice(0,200), Boolean(ev.is_todo), Boolean(ev.completed), Boolean(ev.is_dday)]
       );
       importedCount++;
     }
@@ -1416,10 +1477,14 @@ async function handleRequest(req,res){
   const option = await one('SELECT * FROM schedule_poll_options WHERE id=$1 AND poll_id=$2', String(b.option_id || ''), poll.id);
   if (!option) fail(404, '선택한 후보 시간을 찾을 수 없습니다.');
   const newEventId = randomUUID();
+  const pollCalTz = (await one('SELECT w.timezone FROM calendars c LEFT JOIN workspaces w ON w.id=c.workspace_id WHERE c.id=$1', poll.calendar_id))?.timezone;
+  const pollTz = normalizeTimeZone(user.timezone || pollCalTz, DEFAULT_TIMEZONE);
+  const pollStartAt = parseToUtcDate(option.start_time, pollTz).toISOString();
+  const pollEndAt = parseToUtcDate(option.end_time, pollTz).toISOString();
   await transaction(async client => {
    await client.query(
-    'INSERT INTO events(id,calendar_id,title,start,"end",color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,false,false,false,10,false,false,$9,$10,$10)',
-    [newEventId, poll.calendar_id, poll.title, option.start_time, option.end_time, 'sage', '약속 시간 투표로 확정된 일정이에요.', '약속', poll.location || '', user.id]
+    'INSERT INTO events(id,calendar_id,title,start,"end",start_at,end_at,color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$4,$5,$6,$7,$8,false,false,false,false,10,false,false,$9,$10,$10)',
+    [newEventId, poll.calendar_id, poll.title, pollStartAt, pollEndAt, 'sage', '약속 시간 투표로 확정된 일정이에요.', '약속', poll.location || '', user.id]
    );
    await client.query("UPDATE schedule_polls SET status='CONFIRMED', confirmed_event_id=$1 WHERE id=$2", [newEventId, poll.id]);
   });
@@ -1429,7 +1494,7 @@ async function handleRequest(req,res){
  }
 
  if(p==='/api/workspaces'&&req.method==='GET')return json(await listWorkspaces({all,userId:user.id}));
- if(p==='/api/workspaces'&&req.method==='POST'){const b=await body(req);return json(await createWorkspace({transaction,userId:user.id,name:b.name}),201);}
+ if(p==='/api/workspaces'&&req.method==='POST'){const b=await body(req);return json(await createWorkspace({transaction,userId:user.id,name:b.name,timezone:b.timezone}),201);}
  const workspaceInviteJoin=p.match(/^\/api\/workspace-invites\/([A-Za-z0-9_-]+)$/);
  if(workspaceInviteJoin&&req.method==='POST')return json(await acceptWorkspaceInvite({transaction,userId:user.id,token:workspaceInviteJoin[1]}));
  const workspaceRoute=p.match(/^\/api\/workspaces\/([\w-]+)(?:\/(members|invites|logo)(?:\/([^/]{1,300}))?)?$/);
@@ -1444,14 +1509,14 @@ async function handleRequest(req,res){
   }
   if(section==='logo'&&!targetId&&req.method==='PUT'){const b=await body(req,400000);return json(await setWorkspaceLogo({transaction,actorId:user.id,workspaceId,input:b}));}
   if(section==='logo'&&!targetId&&req.method==='DELETE')return json(await clearWorkspaceLogo({transaction,actorId:user.id,workspaceId}));
-  if(!section&&req.method==='PATCH'){const b=await body(req);return json(await renameWorkspace({transaction,actorId:user.id,workspaceId,name:b.name}));}
+  if(!section&&req.method==='PATCH'){const b=await body(req);return json(await updateWorkspace({transaction,actorId:user.id,workspaceId,name:b.name,timezone:b.timezone}));}
   if(section==='invites'&&!targetId&&req.method==='POST'){const b=await body(req);const invite=await createWorkspaceInvite({transaction,actorId:user.id,workspaceId,role:b.role});return json({...invite,url:`${origin}/invite/workspace/${invite.token}`},201);}
   if(section==='invites'&&targetId&&req.method==='DELETE')return json(await revokeWorkspaceInvite({transaction,actorId:user.id,workspaceId,inviteId:targetId}));
   if(section==='members'&&targetId&&req.method==='PATCH'){const b=await body(req);return json(await updateWorkspaceMemberRole({transaction,actorId:user.id,workspaceId,targetUserId:targetId,role:b.role}));}
   if(section==='members'&&targetId&&req.method==='DELETE'){const result=await removeWorkspaceMember({transaction,actorId:user.id,workspaceId,targetUserId:targetId});for(const [cid,c] of clients)if(c.user.id===targetId&&result.calendars.includes(c.calendar)){clients.delete(cid);c.res.write('event: access-revoked\ndata: {}\n\n');c.res.end();}for(const calendarId of result.calendars){broadcast(calendarId,'presence');broadcast(calendarId,'members');broadcast(calendarId);}return json({ok:true});}
   fail(404,'경로를 찾을 수 없습니다.');
  }
- if(p==='/api/calendars' && req.method==='GET')return json(await all("SELECT c.*,m.role,c.source_provider='google' AS is_google,(c.source_provider='icloud' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id)) AS is_icloud,(m.role='viewer' OR c.source_provider='google' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id AND (ec.is_read_only OR ec.sync_direction='read_only'))) AS read_only,CASE WHEN w.kind='team' THEN wm.role='admin' OR (m.role IN ('owner','editor') AND wm.role='member') ELSE m.role IN ('owner','editor') END AS can_share_links FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN workspaces w ON w.id=c.workspace_id LEFT JOIN workspace_members wm ON wm.workspace_id=w.id AND wm.user_id=m.user_id LEFT JOIN calendar_order o ON o.calendar_id=c.id AND o.user_id=m.user_id WHERE m.user_id=$1 AND c.status='ACTIVE' ORDER BY o.sort_order NULLS LAST,c.created_at,c.id",user.id));
+ if(p==='/api/calendars' && req.method==='GET')return json(await all("SELECT c.*,m.role,w.timezone AS workspace_timezone,c.source_provider='google' AS is_google,(c.source_provider='icloud' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id)) AS is_icloud,(m.role='viewer' OR c.source_provider='google' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id AND (ec.is_read_only OR ec.sync_direction='read_only'))) AS read_only,CASE WHEN w.kind='team' THEN wm.role='admin' OR (m.role IN ('owner','editor') AND wm.role='member') ELSE m.role IN ('owner','editor') END AS can_share_links FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN workspaces w ON w.id=c.workspace_id LEFT JOIN workspace_members wm ON wm.workspace_id=w.id AND wm.user_id=m.user_id LEFT JOIN calendar_order o ON o.calendar_id=c.id AND o.user_id=m.user_id WHERE m.user_id=$1 AND c.status='ACTIVE' ORDER BY o.sort_order NULLS LAST,c.created_at,c.id",user.id));
  if(p==='/api/calendars/order'&&req.method==='PUT'){
   const b=await body(req),ids=b.calendarIds;
   if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length)fail(400,'캘린더 순서를 확인해 주세요.');
@@ -1522,26 +1587,24 @@ async function handleRequest(req,res){
     if(Array.isArray(gData.items))items.push(...gData.items);
     pageToken=gData.nextPageToken||null;pageCount++;
    }while(pageToken&&pageCount<10);
-   const parseKstDateTime=dtStr=>{
-    const d=new Date(dtStr);if(isNaN(d))return null;
-    return new Date(d.getTime()+9*60*60*1000).toISOString().slice(0,16);
-   };
    const importRows=[];
    for(const item of items){
     if(item.status==='cancelled')continue;
     const title=(item.summary||'').trim().slice(0,100)||'(제목 없음)';
-    let startStr='',endStr='',allDay=false;
     if(item.start?.date){
-     allDay=true;const sDate=item.start.date;const eDate=item.end?.date||sDate;
-     startStr=`${sDate}T00:00`;endStr=`${eDate}T00:00`;
-     if(endStr<=startStr){const [y,m,d]=sDate.split('-').map(Number);endStr=`${new Date(Date.UTC(y,m-1,d+1)).toISOString().slice(0,10)}T00:00`;}
+     const sDate=item.start.date;
+     let eDate=item.end?.date||sDate;
+     if(!isValidDateString(sDate))continue;
+     if(!isValidDateString(eDate)||eDate<=sDate)eDate=addDaysToDateString(sDate,1);
+     importRows.push({title,start:`${sDate}T00:00`,end:`${eDate}T00:00`,startAt:null,endAt:null,startDate:sDate,endDate:eDate,allDay:true,notes:(item.description||'').slice(0,2000)});
     }else if(item.start?.dateTime){
-     startStr=parseKstDateTime(item.start.dateTime);endStr=parseKstDateTime(item.end?.dateTime||item.start.dateTime);
-     if(!startStr||!endStr)continue;
-     if(endStr<=startStr){const [datePart,timePart]=startStr.split('T');const [h,m]=timePart.split(':').map(Number);endStr=`${datePart}T${String(Math.min(23,h+1)).padStart(2,'0')}:${String(m).padStart(2,'0')}`;if(endStr<=startStr)endStr=`${datePart}T23:59`;}
-    }else continue;
-    if(!isValidLocalDateTime(startStr)||!isValidLocalDateTime(endStr)||endStr<=startStr)continue;
-    importRows.push({title,start:startStr,end:endStr,allDay,notes:(item.description||'').slice(0,2000)});
+     const sDate=new Date(item.start.dateTime);
+     let eDate=new Date(item.end?.dateTime||item.start.dateTime);
+     if(!Number.isFinite(sDate.getTime()))continue;
+     if(!Number.isFinite(eDate.getTime())||eDate<=sDate)eDate=new Date(sDate.getTime()+3600_000);
+     const startAt=sDate.toISOString(),endAt=eDate.toISOString();
+     importRows.push({title,start:startAt,end:endAt,startAt,endAt,startDate:null,endDate:null,allDay:false,notes:(item.description||'').slice(0,2000)});
+    }
    }
    const calendarId=randomUUID(),slug=randomBytes(8).toString('hex');
    await transaction(async client=>{
@@ -1551,7 +1614,7 @@ async function handleRequest(req,res){
     await client.query("UPDATE calendars SET source_provider='google' WHERE id=$1",[calendarId]);
     await client.query('INSERT INTO members(calendar_id,user_id,role) VALUES($1,$2,$3)',[calendarId,user.id,'owner']);
     for(const event of importRows){
-     await client.query('INSERT INTO events(id,calendar_id,title,start,"end",color,notes,category,all_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[randomUUID(),calendarId,event.title,event.start,event.end,'blue',event.notes,'구글',event.allDay]);
+     await client.query('INSERT INTO events(id,calendar_id,title,start,"end",start_at,end_at,start_date,end_date,color,notes,category,all_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[randomUUID(),calendarId,event.title,event.start,event.end,event.startAt,event.endAt,event.startDate,event.endDate,'blue',event.notes,'구글',event.allDay]);
     }
    });
    broadcast(calendarId);
@@ -1833,15 +1896,21 @@ async function handleRequest(req,res){
   });
   return json({id:pollId,token:pollToken,url:`${origin}/poll/${pollToken}`,title,location,options:cleanOptions},201);
  }
- if(kind==='events' && req.method==='GET')return json(await all('SELECT e.*,j.event_id IS NOT NULL AS sync_pending,j.last_error AS sync_error FROM events e LEFT JOIN calendar_move_jobs j ON j.event_id=e.id WHERE e.calendar_id=$1 ORDER BY e.start',id));
+ if(kind==='events' && req.method==='GET'){
+  const displayTz=resolveTimeZone({userTimeZone:user.timezone,workspaceTimeZone:m.workspace_timezone});
+  const rows=await all(`SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date, j.event_id IS NOT NULL AS sync_pending, j.last_error AS sync_error FROM events e LEFT JOIN calendar_move_jobs j ON j.event_id=e.id WHERE e.calendar_id=$1 ORDER BY COALESCE(e.start_at,(e.start_date::timestamp AT TIME ZONE $2)), e.id`,id,displayTz);
+  return json(rows.map(ev=>projectEventToTimeZone(ev,displayTz)));
+ }
  if(kind==='events' && ['POST','PUT','DELETE'].includes(req.method)){
  await writeAccess(id,user);const b=await body(req);
  let existing;
  if(eventId&&await one('SELECT 1 FROM calendar_move_jobs WHERE event_id=$1',eventId))fail(409,'이 일정의 iCloud 이동을 동기화 중입니다. 잠시 후 다시 시도해 주세요.');
- if(eventId){existing=await one('SELECT * FROM events WHERE id=$1 AND calendar_id=$2',eventId,id);if(!existing)fail(404,'일정을 찾을 수 없습니다.');if(b.version!==existing.version)fail(409,'다른 사람이 일정을 변경했습니다. 최신 일정을 확인한 뒤 다시 저장해 주세요.');}
- if(req.method==='DELETE'){if(!eventId)fail(400,'일정 ID가 필요합니다.');if(b.series_scope==='future'&&existing?.series_id){await run('DELETE FROM events WHERE calendar_id=$1 AND series_id=$2 AND start>=$3',id,existing.series_id,existing.start);}else{const result=await run('DELETE FROM events WHERE id=$1 AND calendar_id=$2 AND version=$3',eventId,id,b.version);if(!result.rowCount)fail(409,'일정이 변경되었습니다. 다시 확인해 주세요.');}syncEngine.pushLocalEventToExternal(eventId,'delete',{calendarId:id}).catch(e=>console.warn('Two-way sync delete failed:',e.message));if(existing?.is_todo)broadcast(id,'tasks');recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'delete',summary:`'${existing?.title||''}' 일정을 삭제했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'delete',eventTitle:existing?.title||''}).catch(e=>console.warn('Activity push failed:',e.message));}
+ if(eventId){existing=await one(`SELECT *, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(end_date,'YYYY-MM-DD') AS end_date FROM events WHERE id=$1 AND calendar_id=$2`,eventId,id);if(!existing)fail(404,'일정을 찾을 수 없습니다.');if(b.version!==existing.version)fail(409,'다른 사람이 일정을 변경했습니다. 최신 일정을 확인한 뒤 다시 저장해 주세요.');}
+ if(req.method==='DELETE'){if(!eventId)fail(400,'일정 ID가 필요합니다.');if(b.series_scope==='future'&&existing?.series_id){if(existing.all_day){await run('DELETE FROM events WHERE calendar_id=$1 AND series_id=$2 AND start_date>=$3::date',id,existing.series_id,existing.start_date);}else{await run('DELETE FROM events WHERE calendar_id=$1 AND series_id=$2 AND start_at>=$3::timestamptz',id,existing.series_id,existing.start_at);}}else{const result=await run('DELETE FROM events WHERE id=$1 AND calendar_id=$2 AND version=$3',eventId,id,b.version);if(!result.rowCount)fail(409,'일정이 변경되었습니다. 다시 확인해 주세요.');}syncEngine.pushLocalEventToExternal(eventId,'delete',{calendarId:id}).catch(e=>console.warn('Two-way sync delete failed:',e.message));if(existing?.is_todo)broadcast(id,'tasks');recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'delete',summary:`'${existing?.title||''}' 일정을 삭제했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'delete',eventTitle:existing?.title||''}).catch(e=>console.warn('Activity push failed:',e.message));}
  else{
  if((req.method==='PUT')!==Boolean(eventId))fail(400,'잘못된 일정 요청입니다.');
+ if(b.timezone!==undefined&&b.timezone!==null&&b.timezone!==''&&!isValidTimeZone(b.timezone))fail(400,'올바른 시간대를 선택해 주세요.');
+ const eventTz=resolveTimeZone({userTimeZone:b.timezone||user.timezone,workspaceTimeZone:m.workspace_timezone});
  const category=typeof b.category==='string'?b.category.trim():'';
  const location=typeof b.location==='string'?b.location.replace(/[\x00-\x1f\x7f]/g,'').trim():(existing?.location||'');
  if(location.length>200)fail(400,'장소는 최대 200자까지 입력할 수 있습니다.');
@@ -1854,17 +1923,44 @@ async function handleRequest(req,res){
  const reminderEnabled=b.reminder_enabled!==undefined?Boolean(b.reminder_enabled):(existing?.reminder_enabled??false);
  const reminderMinutes=Number(b.reminder_minutes??existing?.reminder_minutes??10);
  if(!([10,30,1440].includes(reminderMinutes)||(reminderMinutes>=60&&reminderMinutes<=1380&&reminderMinutes%60===0)))fail(400,'알림 시점을 확인해 주세요.');
- if(allDay && (typeof b.start!=='string'||typeof b.end!=='string'||!b.start.endsWith('T00:00')||!b.end.endsWith('T00:00')))fail(400,'하루 종일 일정은 날짜 기준으로 저장해 주세요.');
- if(!validText(b.title)||!isValidLocalDateTime(b.start)||!isValidLocalDateTime(b.end)||b.end<=b.start||!EVENT_COLORS.includes(b.color)||typeof b.notes!=='string'||b.notes.length>2000||category.length>50)fail(400,'제목, 시작·종료 시간과 메모를 확인해 주세요.');
+ let parsedRange;
+ if(allDay){
+  const rawS=b.start_date??b.start,rawE=b.end_date??b.end;
+  if(typeof rawS!=='string'||typeof rawE!=='string')fail(400,'하루 종일 일정은 날짜 기준으로 저장해 주세요.');
+  if((rawS.includes('T')&&!rawS.endsWith('T00:00'))||(rawE.includes('T')&&!rawE.endsWith('T00:00')))fail(400,'하루 종일 일정은 날짜 기준으로 저장해 주세요.');
+  const sDate=rawS.slice(0,10),eDate=rawE.slice(0,10);
+  if(!isValidDateString(sDate)||!isValidDateString(eDate)||eDate<=sDate)fail(400,'제목, 시작·종료 시간과 메모를 확인해 주세요.');
+  parsedRange={allDay:true,startAt:null,endAt:null,startDate:sDate,endDate:eDate,start:`${sDate}T00:00`,end:`${eDate}T00:00`};
+ }else{
+  const rawS=b.start_at??b.start,rawE=b.end_at??b.end;
+  if(typeof rawS!=='string'||typeof rawE!=='string')fail(400,'제목, 시작·종료 시간과 메모를 확인해 주세요.');
+  let sUtc,eUtc;
+  try{sUtc=parseToUtcDate(rawS,eventTz);eUtc=parseToUtcDate(rawE,eventTz);}catch{fail(400,'제목, 시작·종료 시간과 메모를 확인해 주세요.');}
+  if(eUtc<=sUtc)fail(400,'제목, 시작·종료 시간과 메모를 확인해 주세요.');
+  parsedRange={allDay:false,startAt:sUtc.toISOString(),endAt:eUtc.toISOString(),startDate:null,endDate:null,start:sUtc.toISOString(),end:eUtc.toISOString()};
+ }
+ if(!validText(b.title)||!EVENT_COLORS.includes(b.color)||typeof b.notes!=='string'||b.notes.length>2000||category.length>50)fail(400,'제목, 시작·종료 시간과 메모를 확인해 주세요.');
  const count = typeof b.repeat_count !== 'undefined' ? (typeof b.repeat_count === 'number' ? b.repeat_count : Number(b.repeat_count)) : (typeof b.repeat_weeks !== 'undefined' ? (typeof b.repeat_weeks === 'number' ? b.repeat_weeks : Number.NaN) : 1);
  const frequency = b.repeat_frequency || (typeof b.repeat_weeks !== 'undefined' ? (count === 1 ? 'none' : 'weekly') : 'none');
  const calendarType = b.repeat_calendar_type === 'lunar' ? 'lunar' : 'solar';
  if(eventId && (frequency !== 'none' || count !== 1))fail(400,'반복 생성은 새 일정을 만들 때 선택해 주세요.');
  let ranges;
  if(frequency === 'none' || (count === 1 && !b.repeat_frequency)){
-  ranges = [{ start: b.start, end: b.end }];
+  ranges = [parsedRange];
  } else {
-  try{ranges=repeatEventRanges(b.start,b.end,{frequency,calendarType,count});}catch(e){fail(400,e.message);}
+  try{
+   ranges=repeatUtcEventRanges({
+    startAt:parsedRange.startAt,
+    endAt:parsedRange.endAt,
+    startDate:parsedRange.startDate,
+    endDate:parsedRange.endDate,
+    allDay,
+    frequency,
+    calendarType,
+    count,
+    timeZone:eventTz
+   });
+  }catch(e){fail(400,e.message);}
  }
  const targetId=req.method==='PUT'&&typeof b.calendar_id==='string'?b.calendar_id:id;
  if(b.assignee_id!==undefined&&b.assignee_id!==null&&(typeof b.assignee_id!=='string'||!b.assignee_id))fail(400,'담당자는 이 캘린더의 멤버여야 합니다.');
@@ -1882,7 +1978,7 @@ async function handleRequest(req,res){
    const mapping=(await client.query('SELECT * FROM external_event_mappings WHERE local_event_id=$1 FOR UPDATE',[eventId])).rows[0];
    await client.query('INSERT INTO calendar_move_jobs(event_id,source_calendar_id,target_calendar_id,source_external_id,remote_url,remote_etag) VALUES($1,$2,$3,$4,$5,$6)',[eventId,id,targetId,mapping?.external_calendar_id||null,mapping?.external_object_url||null,mapping?.etag||null]);
    await client.query('DELETE FROM external_event_mappings WHERE local_event_id=$1',[eventId]);
-   await client.query('UPDATE events SET calendar_id=$1,title=$2,start=$3,"end"=$4,color=$5,notes=$6,category=$7,all_day=$8,is_todo=$9,completed=$10,reminder_enabled=$11,reminder_minutes=$12,is_dday=$13,is_cancelled=$14,location=$15,version=version+1,assignee_id=$17 WHERE id=$16',[targetId,b.title.trim(),b.start,b.end,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,eventId,assigneeId]);
+   await client.query('UPDATE events SET calendar_id=$1,title=$2,start=$3,"end"=$4,start_at=$5,end_at=$6,start_date=$7,end_date=$8,color=$9,notes=$10,category=$11,all_day=$12,is_todo=$13,completed=$14,reminder_enabled=$15,reminder_minutes=$16,is_dday=$17,is_cancelled=$18,location=$19,version=version+1,assignee_id=$21 WHERE id=$20',[targetId,b.title.trim(),parsedRange.start,parsedRange.end,parsedRange.startAt,parsedRange.endAt,parsedRange.startDate,parsedRange.endDate,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,eventId,assigneeId]);
    });return true;
   });
   if(!lockedMove)fail(409,'iCloud 동기화가 진행 중입니다. 잠시 후 다시 이동해 주세요.');
@@ -1892,28 +1988,32 @@ async function handleRequest(req,res){
  if(eventId){
   await transaction(async client=>{
    if(b.assignee_id!==undefined)await lockEventAssignee(client,id,assigneeId);
-   const result=await client.query('UPDATE events SET title=$1,start=$2,"end"=$3,color=$4,notes=$5,category=$6,all_day=$10,is_todo=$11,completed=$12,reminder_enabled=$13,reminder_minutes=$14,is_dday=$15,is_cancelled=$16,location=$17,updated_by=$18,version=version+1,assignee_id=$19 WHERE id=$7 AND calendar_id=$8 AND version=$9',[b.title.trim(),b.start,b.end,b.color,b.notes,category,eventId,id,b.version,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,assigneeId]);
+   const result=await client.query('UPDATE events SET title=$1,start=$2,"end"=$3,start_at=$4,end_at=$5,start_date=$6,end_date=$7,color=$8,notes=$9,category=$10,all_day=$14,is_todo=$15,completed=$16,reminder_enabled=$17,reminder_minutes=$18,is_dday=$19,is_cancelled=$20,location=$21,updated_by=$22,version=version+1,assignee_id=$23 WHERE id=$11 AND calendar_id=$12 AND version=$13',[b.title.trim(),parsedRange.start,parsedRange.end,parsedRange.startAt,parsedRange.endAt,parsedRange.startDate,parsedRange.endDate,b.color,b.notes,category,eventId,id,b.version,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,assigneeId]);
    if(!result.rowCount)fail(409,'일정이 변경되었습니다. 다시 확인해 주세요.');
    if(b.series_scope==='future'&&existing.series_id){
-    await client.query('UPDATE events SET title=$1,color=$2,notes=$3,category=$4,is_todo=$5,is_dday=$6,is_cancelled=$7,reminder_enabled=$8,reminder_minutes=$9,location=$10,updated_by=$11,version=version+1,assignee_id=CASE WHEN $16 THEN $17 ELSE assignee_id END WHERE calendar_id=$12 AND series_id=$13 AND start>=$14 AND id<>$15',[b.title.trim(),b.color,b.notes,category,isTodo,isDday,isCancelled,reminderEnabled,reminderMinutes,location,user.id,id,existing.series_id,existing.start,eventId,b.assignee_id!==undefined,assigneeId]);
+    if(existing.all_day){
+     await client.query('UPDATE events SET title=$1,color=$2,notes=$3,category=$4,is_todo=$5,is_dday=$6,is_cancelled=$7,reminder_enabled=$8,reminder_minutes=$9,location=$10,updated_by=$11,version=version+1,assignee_id=CASE WHEN $16 THEN $17 ELSE assignee_id END WHERE calendar_id=$12 AND series_id=$13 AND start_date>=$14::date AND id<>$15',[b.title.trim(),b.color,b.notes,category,isTodo,isDday,isCancelled,reminderEnabled,reminderMinutes,location,user.id,id,existing.series_id,existing.start_date,eventId,b.assignee_id!==undefined,assigneeId]);
+    }else{
+     await client.query('UPDATE events SET title=$1,color=$2,notes=$3,category=$4,is_todo=$5,is_dday=$6,is_cancelled=$7,reminder_enabled=$8,reminder_minutes=$9,location=$10,updated_by=$11,version=version+1,assignee_id=CASE WHEN $16 THEN $17 ELSE assignee_id END WHERE calendar_id=$12 AND series_id=$13 AND start_at>=$14::timestamptz AND id<>$15',[b.title.trim(),b.color,b.notes,category,isTodo,isDday,isCancelled,reminderEnabled,reminderMinutes,location,user.id,id,existing.series_id,existing.start_at,eventId,b.assignee_id!==undefined,assigneeId]);
+    }
    }
   });
-  await syncTodoCard(eventId,user.id,existing.is_todo);syncEngine.pushLocalEventToExternal(eventId,'update',{calendarId:id,eventData:{id:eventId,title:b.title.trim(),start:b.start,end:b.end,all_day:allDay,notes:b.notes,location,version:existing.version+1}}).catch(e=>console.warn('Two-way sync update failed:',e.message));recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'update',summary:`'${b.title.trim()}' 일정을 수정했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'update',eventTitle:b.title.trim()}).catch(e=>console.warn('Activity push failed:',e.message));
+  await syncTodoCard(eventId,user.id,existing.is_todo,eventTz);syncEngine.pushLocalEventToExternal(eventId,'update',{calendarId:id,eventData:{id:eventId,title:b.title.trim(),start:parsedRange.start,end:parsedRange.end,start_at:parsedRange.startAt,end_at:parsedRange.endAt,start_date:parsedRange.startDate,end_date:parsedRange.endDate,all_day:allDay,notes:b.notes,location,version:existing.version+1}}).catch(e=>console.warn('Two-way sync update failed:',e.message));recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'update',summary:`'${b.title.trim()}' 일정을 수정했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'update',eventTitle:b.title.trim()}).catch(e=>console.warn('Activity push failed:',e.message));
  }
  else {
   let firstNewId=null;
   const seriesId=ranges.length>1?randomUUID():null;
-  const recurrenceRule=ranges.length>1?JSON.stringify({frequency,calendarType,count}):null;
+  const recurrenceRule=ranges.length>1?JSON.stringify({frequency,calendarType,count,timeZone:eventTz}):null;
   await transaction(async client=>{
    await lockEventAssignee(client,id,assigneeId);
    for(const range of ranges){
     const newId=randomUUID();
     if(!firstNewId)firstNewId=newId;
-    await client.query('INSERT INTO events(id,calendar_id,title,start,"end",color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by,series_id,recurrence_rule,assignee_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$19::jsonb,$20)',[newId,id,b.title.trim(),range.start,range.end,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,seriesId,recurrenceRule,assigneeId]);
-    syncEngine.pushLocalEventToExternal(newId,'create',{calendarId:id,eventData:{id:newId,title:b.title.trim(),start:range.start,end:range.end,all_day:allDay,notes:b.notes,location}}).catch(e=>console.warn('Two-way sync create failed:',e.message));
+    await client.query('INSERT INTO events(id,calendar_id,title,start,"end",start_at,end_at,start_date,end_date,color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by,series_id,recurrence_rule,assignee_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$21,$22,$23::jsonb,$24)',[newId,id,b.title.trim(),range.start,range.end,range.startAt,range.endAt,range.startDate,range.endDate,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,seriesId,recurrenceRule,assigneeId]);
+    syncEngine.pushLocalEventToExternal(newId,'create',{calendarId:id,eventData:{id:newId,title:b.title.trim(),start:range.start,end:range.end,start_at:range.startAt,end_at:range.endAt,start_date:range.startDate,end_date:range.endDate,all_day:allDay,notes:b.notes,location}}).catch(e=>console.warn('Two-way sync create failed:',e.message));
    }
   });
-  if(isTodo&&ranges.length===1)await syncTodoCard(firstNewId,user.id,false);
+  if(isTodo&&ranges.length===1)await syncTodoCard(firstNewId,user.id,false,eventTz);
   recordCalendarActivity(run,{calendarId:id,eventId:firstNewId,actorId:user.id,actorName:user.name,action:'create',summary:`'${b.title.trim()}' 일정을 등록했어요.`});
   notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'create',eventTitle:b.title.trim()}).catch(e=>console.warn('Activity push failed:',e.message));
   broadcast(id);return json({ok:true,created:ranges.length,seriesId});
@@ -1925,18 +2025,19 @@ async function handleRequest(req,res){
  fail(404,'페이지를 찾을 수 없습니다.');
  }catch(e){console.error('ERROR:',e.status,e.message,e.stack);if(res.headersSent){res.end();return;}json({error:e.status?e.message:'요청 처리 중 오류가 발생했습니다.'},e.status||500);}
 }
-async function syncTodoCard(eventId,userId,wasTodo){
+async function syncTodoCard(eventId,userId,wasTodo,timeZone=DEFAULT_TIMEZONE){
  try{
-  const ev=await one('SELECT * FROM events WHERE id=$1',eventId);
+  const ev=await one(`SELECT *, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(end_date,'YYYY-MM-DD') AS end_date FROM events WHERE id=$1`,eventId);
   if(!ev||(!ev.is_todo&&!wasTodo))return;
-  if(await syncTodoEventCard({one,run,event:ev,userId}))broadcast(ev.calendar_id,'tasks');
+  if(await syncTodoEventCard({one,run,event:ev,userId,timeZone}))broadcast(ev.calendar_id,'tasks');
  }catch(e){console.warn('To Do → Task Board sync failed:',e.message);}
 }
-async function fetchTodayWeatherSummary({latitude=37.5665,longitude=126.9780,date}){
- const cacheKey=`${Number(latitude).toFixed(3)},${Number(longitude).toFixed(3)},Asia/Seoul`;
+async function fetchTodayWeatherSummary({latitude=37.5665,longitude=126.9780,date,timeZone=DEFAULT_TIMEZONE}){
+ const tz=normalizeTimeZone(timeZone,DEFAULT_TIMEZONE);
+ const cacheKey=`${Number(latitude).toFixed(3)},${Number(longitude).toFixed(3)},${tz}`;
  let data=weatherForecastCache.get(cacheKey)?.data;
  if(!data){
-  const upstream=await fetch(buildOpenMeteoForecastUrl({latitude,longitude,timezone:'Asia/Seoul'}),{signal:AbortSignal.timeout(6000)});
+  const upstream=await fetch(buildOpenMeteoForecastUrl({latitude,longitude,timezone:tz}),{signal:AbortSignal.timeout(6000)});
   if(!upstream.ok)return null;
   const raw=await upstream.json();
   data={daily:raw.daily||{},hourly:raw.hourly||{}};

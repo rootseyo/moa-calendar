@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_TIMEZONE, normalizeTimeZone, utcToZonedLocal, formatDateValue } from './public/timezone.js';
 import { EVENT_COLORS } from './public/event-utils.js';
 import { normalizeEmail, validEmail } from './local-auth.mjs';
 
@@ -528,7 +529,7 @@ export async function applyTaskMentions({ all, one, run, calendarId, card, sende
 
 // Mirrors a calendar To Do event onto the Task Board (one card per non-recurring event).
 // Returns true when the board changed.
-export async function syncTodoEventCard({ one, run, event, userId }) {
+export async function syncTodoEventCard({ one, run, event, userId, timeZone = DEFAULT_TIMEZONE }) {
   if (!event?.id) return false;
   const linked = await one('SELECT * FROM task_board_cards WHERE event_id = $1', event.id);
   if (!event.is_todo || event.series_id) {
@@ -538,7 +539,10 @@ export async function syncTodoEventCard({ one, run, event, userId }) {
     }
     return false;
   }
-  const dueDate = String(event.start || '').slice(0, 10);
+  const tz = normalizeTimeZone(timeZone);
+  const dueDate = event.all_day
+    ? (formatDateValue(event.start_date) || String(event.start || '').slice(0, 10))
+    : (event.start_at ? utcToZonedLocal(event.start_at, tz).slice(0, 10) : String(event.start || '').slice(0, 10));
   const color = EVENT_COLORS.includes(event.color) ? event.color : 'sage';
   const title = String(event.title || '').trim().slice(0, 120);
   const description = String(event.notes || '').trim().slice(0, 2000);

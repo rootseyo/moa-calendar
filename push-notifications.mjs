@@ -1,5 +1,16 @@
 import webpush from 'web-push';
 import { randomUUID } from 'node:crypto';
+import {
+  DEFAULT_TIMEZONE,
+  normalizeTimeZone,
+  getDatePartsInTimeZone,
+  parseToUtcDate,
+  zonedLocalToUtc,
+  dayRangeUtc,
+  addDaysToDateString,
+  formatDateValue,
+  projectEventToTimeZone,
+} from './public/timezone.js';
 
 // In-memory fallback keys for environments where .env is not yet configured
 let memoryKeys = null;
@@ -132,31 +143,42 @@ export async function sendPushToCalendarMembers({ all, run }, calendarId, exclud
   return { sentCount, total: subscriptions.length };
 }
 
-// Convert YYYY-MM-DDTHH:mm local wall-clock string to Unix epoch milliseconds (assumes KST / UTC+9)
-export function parseLocalEventTimeToEpoch(dateString) {
+// Convert YYYY-MM-DDTHH:mm wall-clock string in `timeZone` (or ISO UTC/offset string) to Unix epoch milliseconds.
+export function parseLocalEventTimeToEpoch(dateString, timeZone = DEFAULT_TIMEZONE) {
   if (!dateString || typeof dateString !== 'string') return null;
-  // Format is "YYYY-MM-DDTHH:mm"
-  const m = dateString.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-  if (!m) return null;
-  const year = Number(m[1]), month = Number(m[2]) - 1, day = Number(m[3]);
-  const hours = Number(m[4]), minutes = Number(m[5]);
-  // Use Asia/Seoul (UTC+9) wall clock:
-  return Date.UTC(year, month, day, hours - 9, minutes);
+  try {
+    return parseToUtcDate(dateString, normalizeTimeZone(timeZone)).getTime();
+  } catch {
+    return null;
+  }
 }
 
 export async function checkAndDispatchReminders({ all, run }, referenceTime = Date.now()) {
-  // Query events that have reminders enabled
+  // Query events that have reminders enabled (keep leading column prefix for mock-test compatibility).
   const upcomingEvents = await all(
-    `SELECT id, calendar_id, title, start, reminder_enabled, reminder_minutes
+    `SELECT id, calendar_id, title, start, all_day, start_at,
+            to_char(start_date, 'YYYY-MM-DD') AS start_date,
+            reminder_enabled, reminder_minutes,
+            (SELECT w.timezone FROM calendars c JOIN workspaces w ON w.id = c.workspace_id WHERE c.id = events.calendar_id) AS workspace_timezone
      FROM events
-     WHERE reminder_enabled = true`
+     WHERE reminder_enabled = true AND (is_cancelled IS NOT TRUE)`
   );
 
   if (!upcomingEvents || upcomingEvents.length === 0) return { dispatched: 0 };
 
   let dispatched = 0;
   for (const ev of upcomingEvents) {
-    const startEpoch = parseLocalEventTimeToEpoch(ev.start);
+    const wsTz = normalizeTimeZone(ev.workspace_timezone, DEFAULT_TIMEZONE);
+    let startEpoch = null;
+    if (ev.all_day) {
+      const dateStr = formatDateValue(ev.start_date) || (typeof ev.start === 'string' ? ev.start.slice(0, 10) : null);
+      if (dateStr) startEpoch = parseLocalEventTimeToEpoch(`${dateStr}T00:00`, wsTz);
+    } else if (ev.start_at) {
+      const ms = new Date(ev.start_at).getTime();
+      if (Number.isFinite(ms)) startEpoch = ms;
+    } else {
+      startEpoch = parseLocalEventTimeToEpoch(ev.start, wsTz);
+    }
     if (!startEpoch) continue;
 
     const reminderMinutes = Number(ev.reminder_minutes) || 10;
@@ -165,7 +187,8 @@ export async function checkAndDispatchReminders({ all, run }, referenceTime = Da
 
     // Dispatch if due time has arrived, and it is within 15 minutes (to avoid sending stale reminders)
     if (timeDiff >= 0 && timeDiff <= 15 * 60 * 1000) {
-      const dueKey = `${ev.start}_${reminderMinutes}`;
+      const dueStamp = ev.start_at ? new Date(ev.start_at).toISOString() : (ev.start_date || ev.start);
+      const dueKey = `${dueStamp}_${reminderMinutes}`;
       try {
         const logResult = await run(
           `INSERT INTO reminder_dispatch_logs(event_id, due_time)
@@ -185,17 +208,31 @@ export async function checkAndDispatchReminders({ all, run }, referenceTime = Da
           );
 
           if (subs && subs.length > 0) {
+            const userIds = [...new Set(subs.map(s => s.user_id).filter(Boolean))];
+            let userTzMap = new Map();
+            if (userIds.length) {
+              try {
+                const tzRows = await all('SELECT id, timezone FROM users WHERE id = ANY($1::text[])', userIds);
+                userTzMap = new Map((tzRows || []).map(r => [r.id, r.timezone]));
+              } catch {}
+            }
             const reminderText = reminderMinutes >= 1440
               ? '내일 예정된 일정이 있어요.'
               : `${reminderMinutes >= 60 ? Math.floor(reminderMinutes / 60) + '시간' : reminderMinutes + '분'} 전 알림이에요.`;
 
             await Promise.allSettled(
-              subs.map(sub => sendPushNotification({ run }, sub, {
-                title: ev.title,
-                body: `${reminderText} (${ev.start.slice(11, 16)})`,
-                tag: `event-${ev.id}`,
-                url: `/?date=${ev.start.slice(0, 10)}`
-              }))
+              subs.map(sub => {
+                const recipientTz = normalizeTimeZone(userTzMap.get(sub.user_id) || wsTz, DEFAULT_TIMEZONE);
+                const localParts = getDatePartsInTimeZone(startEpoch, recipientTz);
+                const eventDate = ev.all_day ? (formatDateValue(ev.start_date) || String(ev.start || '').slice(0, 10)) : localParts.dateStr;
+                const timeLabel = ev.all_day ? '종일' : localParts.timeStr;
+                return sendPushNotification({ run }, sub, {
+                  title: ev.title,
+                  body: `${reminderText} (${timeLabel})`,
+                  tag: `event-${ev.id}`,
+                  url: `/?date=${eventDate}`
+                });
+              })
             );
             dispatched++;
           }
@@ -227,12 +264,13 @@ export async function notifyCalendarActivity({ all, run }, { calendarId, calenda
   });
 }
 
+export function getDateAndTimeInTimeZone(timeZone = DEFAULT_TIMEZONE, referenceTime = Date.now()) {
+  const p = getDatePartsInTimeZone(referenceTime, normalizeTimeZone(timeZone));
+  return { dateStr: p.dateStr, timeStr: p.timeStr, minutesOfDay: p.minutesOfDay };
+}
+
 export function getKstDateAndTime(referenceTime = Date.now()) {
-  const kst = new Date(referenceTime + 9 * 3600 * 1000);
-  const dateStr = kst.toISOString().slice(0, 10);
-  const timeStr = kst.toISOString().slice(11, 16);
-  const minutesOfDay = kst.getUTCHours() * 60 + kst.getUTCMinutes();
-  return { dateStr, timeStr, minutesOfDay };
+  return getDateAndTimeInTimeZone(DEFAULT_TIMEZONE, referenceTime);
 }
 
 export function buildDailyBriefingMessage({ todayEvents = [], weatherToday = null, nearestDday = null, locationName = '서울' } = {}) {
@@ -273,15 +311,16 @@ export function buildDailyBriefingMessage({ todayEvents = [], weatherToday = nul
 }
 
 export async function checkAndDispatchDailyBriefings({ all, run, fetchWeather }, referenceTime = Date.now()) {
-  const { dateStr: todayKst, minutesOfDay } = getKstDateAndTime(referenceTime);
   let prefs = [];
   try {
     prefs = await all(
-      `SELECT user_id, briefing_time, location_name, latitude, longitude, last_sent_date
-       FROM daily_briefing_preferences
-       WHERE enabled = true AND (last_sent_date IS NULL OR last_sent_date < $1)
-       LIMIT 100`,
-      todayKst
+      `SELECT p.user_id, p.briefing_time, p.location_name, p.latitude, p.longitude, p.last_sent_date,
+              u.timezone AS user_timezone, w.timezone AS workspace_timezone
+       FROM daily_briefing_preferences p
+       JOIN users u ON u.id = p.user_id
+       LEFT JOIN workspaces w ON w.personal_user_id = p.user_id
+       WHERE p.enabled = true
+       LIMIT 200`
     );
   } catch {
     return { dispatched: 0 };
@@ -290,6 +329,10 @@ export async function checkAndDispatchDailyBriefings({ all, run, fetchWeather },
 
   let dispatched = 0;
   for (const pref of prefs) {
+    const userTz = normalizeTimeZone(pref.user_timezone || pref.workspace_timezone, DEFAULT_TIMEZONE);
+    const { dateStr: todayLocal, minutesOfDay } = getDateAndTimeInTimeZone(userTz, referenceTime);
+    if (pref.last_sent_date && pref.last_sent_date >= todayLocal) continue;
+
     const [hh, mm] = String(pref.briefing_time || '08:00').split(':').map(Number);
     const targetMinutes = hh * 60 + mm;
     const diff = minutesOfDay - targetMinutes;
@@ -300,41 +343,54 @@ export async function checkAndDispatchDailyBriefings({ all, run, fetchWeather },
       `UPDATE daily_briefing_preferences
        SET last_sent_date = $1, updated_at = now()
        WHERE user_id = $2 AND enabled = true AND (last_sent_date IS NULL OR last_sent_date < $1)`,
-      todayKst, pref.user_id
+      todayLocal, pref.user_id
     );
     if (!claim || !claim.rowCount) continue;
 
     try {
-      const todayEvents = await all(
-        `SELECT e.title, e.start, e.all_day
+      const tomorrowLocal = addDaysToDateString(todayLocal, 1);
+      const { startIso: dayStartUtc, endIso: dayEndUtc } = dayRangeUtc(todayLocal, tomorrowLocal, userTz);
+      const rawTodayEvents = await all(
+        `SELECT e.title, e.start, e."end", e.start_at, e.end_at,
+                to_char(e.start_date, 'YYYY-MM-DD') AS start_date,
+                to_char(e.end_date, 'YYYY-MM-DD') AS end_date,
+                e.all_day
          FROM events e
          JOIN members m ON m.calendar_id = e.calendar_id
          JOIN calendars c ON c.id = e.calendar_id
          WHERE m.user_id = $1 AND c.status = 'ACTIVE'
            AND (e.is_cancelled IS NOT TRUE)
-           AND e.start <= $2 AND e."end" >= $3
-         ORDER BY e.all_day DESC, e.start ASC
+           AND (
+             (e.all_day AND e.start_date < $3::date AND e.end_date > $2::date)
+             OR (NOT e.all_day AND e.start_at < $5::timestamptz AND e.end_at > $4::timestamptz)
+           )
+         ORDER BY e.all_day DESC, COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)) ASC
          LIMIT 20`,
-        pref.user_id, `${todayKst}T23:59:59`, `${todayKst}T00:00:00`
+        pref.user_id, todayLocal, tomorrowLocal, dayStartUtc, dayEndUtc, userTz
       );
+      const todayEvents = (rawTodayEvents || []).map(ev => projectEventToTimeZone(ev, userTz));
 
       const ddayRows = await all(
-        `SELECT e.title, e.start
+        `SELECT e.title, e.start, e.start_at, to_char(e.start_date, 'YYYY-MM-DD') AS start_date, e.all_day
          FROM events e
          JOIN members m ON m.calendar_id = e.calendar_id
          JOIN calendars c ON c.id = e.calendar_id
          WHERE m.user_id = $1 AND c.status = 'ACTIVE'
            AND (e.is_cancelled IS NOT TRUE)
            AND e.is_dday = true
-           AND substr(e.start, 1, 10) >= $2
-         ORDER BY e.start ASC
+           AND (
+             (e.all_day AND e.start_date >= $2::date)
+             OR (NOT e.all_day AND e.start_at >= $3::timestamptz)
+           )
+         ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $4)) ASC
          LIMIT 1`,
-        pref.user_id, todayKst
+        pref.user_id, todayLocal, dayStartUtc, userTz
       );
       let nearestDday = null;
       if (ddayRows && ddayRows[0]) {
-        const dDate = String(ddayRows[0].start).slice(0, 10);
-        const diffDays = Math.round((Date.parse(`${dDate}T00:00:00Z`) - Date.parse(`${todayKst}T00:00:00Z`)) / 86400000);
+        const projectedDday = projectEventToTimeZone(ddayRows[0], userTz);
+        const dDate = String(projectedDday.start_date || projectedDday.start).slice(0, 10);
+        const diffDays = Math.round((Date.parse(`${dDate}T00:00:00Z`) - Date.parse(`${todayLocal}T00:00:00Z`)) / 86400000);
         if (diffDays >= 0 && diffDays <= 365) {
           nearestDday = { title: ddayRows[0].title, diffDays };
         }
@@ -346,7 +402,8 @@ export async function checkAndDispatchDailyBriefings({ all, run, fetchWeather },
           weatherToday = await fetchWeather({
             latitude: pref.latitude,
             longitude: pref.longitude,
-            date: todayKst,
+            date: todayLocal,
+            timeZone: userTz,
           });
         } catch {}
       }

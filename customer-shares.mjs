@@ -1,5 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { translateError, assigneeCopy } from './public/translations.js';
+import {
+  DEFAULT_TIMEZONE,
+  normalizeTimeZone,
+  todayInTimeZone,
+  dayRangeUtc,
+  formatOffsetLabel,
+  projectEventToTimeZone,
+} from './public/timezone.js';
 
 // Customer share links ("고객용 공유 링크"): read-only, filtered views of one calendar for
 // people outside Moa. What a link may show is decided here and only here:
@@ -27,12 +35,8 @@ const addDays = (date, n) => { const d = new Date(`${date}T00:00:00Z`); d.setUTC
 const monthOf = date => date.slice(0, 7);
 const addMonths = (month, n) => { const [y, m] = month.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 
-export function todayIn(timeZone = 'Asia/Seoul', now = new Date()) {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
-  }
+export function todayIn(timeZone = DEFAULT_TIMEZONE, now = new Date()) {
+  return todayInTimeZone(normalizeTimeZone(timeZone), now);
 }
 
 // ---------------------------------------------------------------------------
@@ -53,7 +57,7 @@ export function canManageShareLinks({ workspaceKind, calendarRole, workspaceRole
 export async function shareLinkAccess({ one, ident, userId }) {
   const row = await one(
     `SELECT c.id, c.name, c.workspace_id, w.kind AS workspace_kind, w.name AS workspace_name,
-            m.role AS calendar_role, wm.role AS workspace_role
+            w.timezone AS workspace_timezone, m.role AS calendar_role, wm.role AS workspace_role
      FROM calendars c
      JOIN workspaces w ON w.id = c.workspace_id
      LEFT JOIN members m ON m.calendar_id = c.id AND m.user_id = $2
@@ -173,7 +177,7 @@ export async function listShareLinks({ one, all, ident, userId, origin, now = Da
   );
   return {
     calendar: { id: cal.id, name: cal.name },
-    workspace: { kind: cal.workspace_kind, name: cal.workspace_kind === 'team' ? cal.workspace_name : null },
+    workspace: { kind: cal.workspace_kind, name: cal.workspace_kind === 'team' ? cal.workspace_name : null, timezone: cal.workspace_timezone || DEFAULT_TIMEZONE },
     assignees,
     links: links.map(link => presentLink(link, origin, now))
   };
@@ -254,7 +258,7 @@ export async function loadCustomerLink({ one, token, now = Date.now() }) {
     `SELECT l.id, l.token, l.calendar_id, l.label, l.filter_mode, l.assignee_ids, l.show_details,
             to_char(l.range_start, 'YYYY-MM-DD') AS range_start, to_char(l.range_end, 'YYYY-MM-DD') AS range_end,
             l.expires_at, l.revoked_at,
-            w.id AS workspace_id, w.kind AS workspace_kind, w.name AS workspace_name,
+            w.id AS workspace_id, w.kind AS workspace_kind, w.name AS workspace_name, w.timezone AS workspace_timezone,
             w.logo_url, w.logo_type, (w.logo_data IS NOT NULL) AS has_logo_data, w.logo_updated_at
      FROM calendar_share_links l
      JOIN calendars c ON c.id = l.calendar_id AND c.status = 'ACTIVE'
@@ -293,8 +297,15 @@ export function monthWindow(link, requested, today) {
 
 // The single query that decides which events a link exposes. Columns outside the visible
 // fields are never selected, so nothing else can reach the page or the feed.
-export async function loadLinkEvents({ all, link, from, toExclusive, limit = MAX_EVENTS_PER_PAGE }) {
-  const columns = ['e.id', 'e.title', 'e.start', 'e."end"', 'e.all_day', 'e.color', 'e.assignee_id'];
+export async function loadLinkEvents({ all, link, from, toExclusive, limit = MAX_EVENTS_PER_PAGE, timeZone }) {
+  const tz = normalizeTimeZone(timeZone || link.workspace_timezone, DEFAULT_TIMEZONE);
+  const columns = [
+    'e.id', 'e.title', 'e.start', 'e."end"',
+    'e.start_at', 'e.end_at',
+    "to_char(e.start_date, 'YYYY-MM-DD') AS start_date",
+    "to_char(e.end_date, 'YYYY-MM-DD') AS end_date",
+    'e.all_day', 'e.color', 'e.assignee_id'
+  ];
   if (link.show_details) columns.push('e.location', 'e.notes');
   const params = [link.calendar_id];
   const where = ['e.calendar_id = $1', 'e.is_cancelled IS NOT TRUE'];
@@ -307,26 +318,57 @@ export async function loadLinkEvents({ all, link, from, toExclusive, limit = MAX
   const lower = [from, link.range_start].filter(Boolean).sort().pop();
   const upperCandidates = [toExclusive, link.range_end ? addDays(link.range_end, 1) : null].filter(Boolean).sort();
   const upper = upperCandidates[0];
-  if (lower) { params.push(`${lower}T00:00`); where.push(`e."end" > $${params.length}`); }
-  if (upper) { params.push(`${upper}T00:00`); where.push(`e.start < $${params.length}`); }
+  const bounds = dayRangeUtc(lower, upper, tz);
+  if (lower) {
+    params.push(lower);
+    const pDate = params.length;
+    params.push(bounds.startIso);
+    const pUtc = params.length;
+    where.push(`((e.all_day AND e.end_date > $${pDate}::date) OR (NOT e.all_day AND e.end_at > $${pUtc}::timestamptz))`);
+  }
+  if (upper) {
+    params.push(upper);
+    const pDate = params.length;
+    params.push(bounds.endIso);
+    const pUtc = params.length;
+    where.push(`((e.all_day AND e.start_date < $${pDate}::date) OR (NOT e.all_day AND e.start_at < $${pUtc}::timestamptz))`);
+  }
+  params.push(tz);
+  const pTz = params.length;
   params.push(Math.max(1, Math.min(Number(limit) || MAX_EVENTS_PER_PAGE, MAX_ICS_EVENTS)));
   const rows = await all(
-    `SELECT ${columns.join(', ')} FROM events e WHERE ${where.join(' AND ')} ORDER BY e.start, e.title, e.id LIMIT $${params.length}`,
+    `SELECT ${columns.join(', ')} FROM events e WHERE ${where.join(' AND ')}
+     ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $${pTz})), e.title, e.id
+     LIMIT $${params.length}`,
     ...params
   );
   // Belt and braces: drop anything the filters would not allow, and strip the assignee id.
   const allowed = link.filter_mode === 'assignees' ? new Set(link.assignee_ids || []) : null;
   return rows.filter(ev => !allowed || allowed.has(ev.assignee_id)).map(ev => {
-    const out = { id: ev.id, title: ev.title, start: ev.start, end: ev.end, all_day: Boolean(ev.all_day), color: ev.color };
+    const projected = projectEventToTimeZone(ev, tz);
+    const out = {
+      id: projected.id,
+      title: projected.title,
+      start: projected.start,
+      end: projected.end,
+      start_at: projected.start_at,
+      end_at: projected.end_at,
+      start_date: projected.start_date,
+      end_date: projected.end_date,
+      all_day: Boolean(projected.all_day),
+      color: projected.color,
+    };
     if (allowed) out.assignee_id = ev.assignee_id;
     if (link.show_details) { out.location = ev.location || ''; out.notes = ev.notes || ''; }
     return out;
   });
 }
 
-export async function loadIcsEvents({ all, link, today }) {
-  const from = link.range_start ? null : addDays(today, -365);
-  return loadLinkEvents({ all, link, from, toExclusive: null, limit: MAX_ICS_EVENTS });
+export async function loadIcsEvents({ all, link, today, timeZone }) {
+  const tz = normalizeTimeZone(timeZone || link.workspace_timezone, DEFAULT_TIMEZONE);
+  const effectiveToday = today || todayIn(tz);
+  const from = link.range_start ? null : addDays(effectiveToday, -365);
+  return loadLinkEvents({ all, link, from, toExclusive: null, limit: MAX_ICS_EVENTS, timeZone: tz });
 }
 
 // Names of the chosen assignees who are still calendar members. Never emails.
@@ -371,9 +413,11 @@ function formatTime(lang, ev, dateKey) {
 const COLOR_KEYS = new Set(['sage', 'blue', 'peach', 'lavender', 'coral', 'rose', 'yellow', 'teal', 'orange', 'cyan', 'indigo', 'slate']);
 
 // The live-updating part of the page (also served alone to the page script).
-export function renderEventsSection({ link, events, assigneeNames = new Map(), window, lang }) {
+export function renderEventsSection({ link, events, assigneeNames = new Map(), window, lang, timeZone }) {
+  const tz = normalizeTimeZone(timeZone || link?.workspace_timezone, DEFAULT_TIMEZONE);
   const groups = new Map();
-  for (const ev of events) {
+  for (const rawEv of events) {
+    const ev = (rawEv.start_at || rawEv.start_date) ? projectEventToTimeZone(rawEv, tz) : rawEv;
     let key = ev.start.slice(0, 10);
     if (key < window.from) key = window.from;
     if (!groups.has(key)) groups.set(key, []);
@@ -488,7 +532,9 @@ function moaFooter({ lang, origin, team }) {
     <footer class="cs-foot"><p>${esc(t(lang, '실시간으로 함께 쓰는 가벼운 캘린더,'))} <a href="${esc(base)}/?ref=customer_share" target="_blank" rel="noopener">${esc(t(lang, '모아 캘린더'))} ↗</a></p></footer>`;
 }
 
-export function renderCustomerSharePage({ link, events, assigneeNames, window, lang = 'en', origin = '', langParam = '', explicitMonth = false }) {
+export function renderCustomerSharePage({ link, events, assigneeNames, window, lang = 'en', origin = '', langParam = '', explicitMonth = false, timeZone, today }) {
+  const tz = normalizeTimeZone(timeZone || link?.workspace_timezone, DEFAULT_TIMEZONE);
+  const effectiveToday = today || todayIn(tz);
   const base = origin.replace(/\/$/, '');
   const pageUrl = `${base}/s/${encodeURIComponent(link.token)}`;
   const icsPath = `/s/${encodeURIComponent(link.token)}/calendar.ics`;
@@ -498,8 +544,9 @@ export function renderCustomerSharePage({ link, events, assigneeNames, window, l
   const team = link.workspace_kind === 'team';
   const siteName = team ? link.workspace_name : t(lang, '모아 캘린더');
   const expiry = link.expires_at
-    ? t(lang, '{date}까지 공유', { date: fmt(lang, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Seoul' }).format(new Date(link.expires_at)) })
+    ? t(lang, '{date}까지 공유', { date: fmt(lang, { year: 'numeric', month: 'short', day: 'numeric', timeZone: tz }).format(new Date(link.expires_at)) })
     : '';
+  const tzBadge = `${tz.replace(/_/g, ' ')} (${formatOffsetLabel(tz)})`;
   return `<!DOCTYPE html>
 <html lang="${esc(lang)}">
 <head>
@@ -517,18 +564,18 @@ export function renderCustomerSharePage({ link, events, assigneeNames, window, l
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
-<div class="cs-wrap" id="cs-root" data-token="${esc(link.token)}" data-month="${esc(window.month)}" data-explicit-month="${explicitMonth ? '1' : ''}">
+<div class="cs-wrap" id="cs-root" data-token="${esc(link.token)}" data-month="${esc(window.month)}" data-explicit-month="${explicitMonth ? '1' : ''}" data-timezone="${esc(tz)}" data-today="${esc(effectiveToday)}">
   <header class="cs-head">
     ${brandBlock({ link, lang, logoSrc: logoSource(link) })}
     <h1>${esc(link.label)}</h1>
-    <p class="cs-sub"><span>${esc(t(lang, '읽기 전용 일정'))}</span><span class="cs-live" id="cs-live" data-state="idle">${esc(t(lang, '실시간 업데이트'))}</span>${expiry ? `<span>${esc(expiry)}</span>` : ''}</p>
+    <p class="cs-sub"><span>${esc(t(lang, '읽기 전용 일정'))}</span><span class="cs-live" id="cs-live" data-state="idle">${esc(t(lang, '실시간 업데이트'))}</span><span class="cs-tz">${esc(tzBadge)}</span>${expiry ? `<span>${esc(expiry)}</span>` : ''}</p>
   </header>
   <nav class="cs-nav" aria-label="${esc(t(lang, '월 이동'))}">
     ${window.prev ? `<a href="${q(window.prev)}" aria-label="${esc(t(lang, '이전 달'))}">‹</a>` : '<span class="cs-nav-off" aria-hidden="true">‹</span>'}
     <h2>${esc(monthTitle)}</h2>
     ${window.next ? `<a href="${q(window.next)}" aria-label="${esc(t(lang, '다음 달'))}">›</a>` : '<span class="cs-nav-off" aria-hidden="true">›</span>'}
   </nav>
-  <main>${renderEventsSection({ link, events, assigneeNames, window, lang })}</main>
+  <main>${renderEventsSection({ link, events, assigneeNames, window, lang, timeZone: tz })}</main>
   <section class="cs-subscribe">
     <h2>${esc(t(lang, '내 캘린더 앱에서 구독'))}</h2>
     <p>${esc(t(lang, '일정이 바뀌면 캘린더 앱에도 자동으로 반영돼요.'))}</p>
@@ -539,7 +586,7 @@ export function renderCustomerSharePage({ link, events, assigneeNames, window, l
   </section>
   ${moaFooter({ lang, origin, team })}
 </div>
-<script src="/customer-share.js?v=20261208-share-links-v1" defer></script>
+<script src="/customer-share.js?v=20261208-tz-v1" defer></script>
 </body>
 </html>`;
 }

@@ -1038,7 +1038,22 @@ Object.assign(english, {
  "공유 기간이 만료되었습니다": "This share link has expired",
  "일정을 찾을 수 없습니다": "Schedule not found",
  "새로운 링크가 필요하시면 공유자에게 요청해 주세요.": "Ask the person who shared it for a new link.",
- "링크 주소를 다시 확인해 주세요.": "Check the link address."
+ "링크 주소를 다시 확인해 주세요.": "Check the link address.",
+ "올바른 시간대를 선택해 주세요.": "Please choose a valid time zone.",
+ "변경할 항목을 입력해 주세요.": "Please provide at least one field to update.",
+ "워크스페이스 시간대": "Workspace time zone",
+ "워크스페이스 시간대를 저장했어요.": "Workspace time zone saved.",
+ "내 시간대": "My time zone",
+ "시간대 설정": "Time zone settings",
+ "시간대를 저장했어요.": "Time zone saved.",
+ "현재 표시 시간대": "Active display time zone",
+ "표시 시간대": "Display time zone",
+ "브라우저 시간대": "Browser time zone",
+ "시간대": "Time zone",
+ "자동": "Auto",
+ "자동 설정 시 브라우저 시간대, 없으면 워크스페이스 시간대를 사용해요.": "Auto uses your browser time zone, falling back to the workspace time zone.",
+ "시작·종료 날짜를 확인해 주세요.": "Please check the start and end dates.",
+ "날짜를 확인해 주세요.": "Please check the date."
 });
 const sourceOnly=[
  ['<label>제목<input','<label>Title<input'], ['<label>캘린더<select','<label>Calendar<select'],

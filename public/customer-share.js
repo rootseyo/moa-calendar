@@ -1,21 +1,24 @@
-// Customer share page (/s/:token): live refresh of the event list, today marker, theme.
+// Customer share page (/s/:token): live refresh of the event list, today marker in workspace timezone, theme.
 (() => {
  const root = document.getElementById('cs-root');
  if (!root) return;
  try { const saved = localStorage.getItem('color-scheme'); if (saved === 'dark' || saved === 'light') document.documentElement.setAttribute('data-theme', saved); } catch {}
  const token = root.dataset.token;
  const base = `/s/${encodeURIComponent(token)}`;
- const pad = n => String(n).padStart(2, '0');
- const now = new Date();
- const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
- // The server picks the month in its own time zone; follow the viewer's month on first open.
- if (!root.dataset.explicitMonth && root.dataset.month !== today.slice(0, 7)) {
-  const url = new URL(location.href);
-  url.searchParams.set('m', today.slice(0, 7));
-  location.replace(url.href);
-  return;
- }
+ const workspaceTz = root.dataset.timezone || '';
+ const todayInWorkspace = () => {
+  if (workspaceTz) {
+   try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: workspaceTz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+   } catch {}
+  }
+  if (root.dataset.today) return root.dataset.today;
+  const pad = n => String(n).padStart(2, '0');
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+ };
  const markToday = () => {
+  const today = todayInWorkspace();
   document.querySelectorAll('.cs-day').forEach(day => {
    const isToday = day.dataset.date === today;
    day.classList.toggle('is-today', isToday);

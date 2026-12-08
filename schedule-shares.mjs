@@ -1,4 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  DEFAULT_TIMEZONE,
+  normalizeTimeZone,
+  todayInTimeZone,
+  getDatePartsInTimeZone,
+  projectEventToTimeZone,
+} from './public/timezone.js';
 
 export function parseEnvironment(ua = '') {
   if (!ua || typeof ua !== 'string') return '알 수 없는 환경';
@@ -28,16 +35,16 @@ export function parseEnvironment(ua = '') {
 }
 
 export function getWeekRange(dateStr) {
-  const d = new Date(`${dateStr}T12:00:00`);
-  const day = d.getDay();
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  const day = d.getUTCDay();
   const diffToMon = day === 0 ? -6 : 1 - day;
   const mon = new Date(d);
-  mon.setDate(d.getDate() + diffToMon);
+  mon.setUTCDate(d.getUTCDate() + diffToMon);
   const sun = new Date(mon);
-  sun.setDate(mon.getDate() + 6);
+  sun.setUTCDate(mon.getUTCDate() + 6);
   const nextMon = new Date(mon);
-  nextMon.setDate(mon.getDate() + 7);
-  const toKey = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  nextMon.setUTCDate(mon.getUTCDate() + 7);
+  const toKey = dt => dt.toISOString().slice(0, 10);
   return {
     monStr: toKey(mon),
     sunStr: toKey(sun),
@@ -49,10 +56,10 @@ export function getMonthRange(dateStr) {
   const [yStr, mStr] = dateStr.split('-');
   const y = Number(yStr), m = Number(mStr);
   const firstDay = `${yStr}-${mStr}-01`;
-  const lastDate = new Date(y, m, 0).getDate();
+  const lastDate = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const lastDay = `${yStr}-${mStr}-${String(lastDate).padStart(2, '0')}`;
-  const nextMonthDate = new Date(y, m, 1);
-  const nextMonthFirstDay = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}-01`;
+  const nextMonthDate = new Date(Date.UTC(y, m, 1));
+  const nextMonthFirstDay = `${nextMonthDate.toISOString().slice(0, 7)}-01`;
   return {
     firstDay,
     lastDay,
@@ -77,7 +84,8 @@ const EVENT_COLOR_STYLES = {
   slate: 'background: #f8fafc; color: #334155; border-left: 4px solid #64748b;'
 };
 
-export function renderSharedScheduleHtml({ share, events = [], isExpired = false, isRevoked = false, origin = '' }) {
+export function renderSharedScheduleHtml({ share, events = [], isExpired = false, isRevoked = false, origin = '', timeZone = DEFAULT_TIMEZONE, now = new Date() }) {
+  const tz = normalizeTimeZone(timeZone || share?.workspace_timezone, DEFAULT_TIMEZONE);
   const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
   if (isRevoked || isExpired) {
@@ -119,14 +127,14 @@ export function renderSharedScheduleHtml({ share, events = [], isExpired = false
 
   if (share.period === 'day') {
     periodBadge = '하루 일정';
-    const d = new Date(`${targetDateStr}T12:00:00`);
-    periodRangeText = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS_KO[d.getDay()]})`;
+    const d = new Date(`${targetDateStr}T00:00:00Z`);
+    periodRangeText = `${d.getUTCFullYear()}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${WEEKDAYS_KO[d.getUTCDay()]})`;
   } else if (share.period === 'week') {
     periodBadge = '일주일 일정';
     const { monStr, sunStr } = getWeekRange(targetDateStr);
-    const m = new Date(`${monStr}T12:00:00`);
-    const s = new Date(`${sunStr}T12:00:00`);
-    periodRangeText = `${m.getFullYear()}.${m.getMonth() + 1}.${m.getDate()}(월) ~ ${s.getMonth() + 1}.${s.getDate()}(일)`;
+    const m = new Date(`${monStr}T00:00:00Z`);
+    const s = new Date(`${sunStr}T00:00:00Z`);
+    periodRangeText = `${m.getUTCFullYear()}.${m.getUTCMonth() + 1}.${m.getUTCDate()}(월) ~ ${s.getUTCMonth() + 1}.${s.getUTCDate()}(일)`;
   } else if (share.period === 'month') {
     periodBadge = '이번 달 일정';
     const [y, m] = targetDateStr.split('-');
@@ -140,15 +148,15 @@ export function renderSharedScheduleHtml({ share, events = [], isExpired = false
     eventsByDate.set(targetDateStr, []);
   } else if (share.period === 'week') {
     const { monStr } = getWeekRange(targetDateStr);
-    const curr = new Date(`${monStr}T12:00:00`);
+    const curr = new Date(`${monStr}T00:00:00Z`);
     for (let i = 0; i < 7; i++) {
-      const k = `${curr.getFullYear()}-${String(curr.getMonth() + 1).padStart(2, '0')}-${String(curr.getDate()).padStart(2, '0')}`;
-      eventsByDate.set(k, []);
-      curr.setDate(curr.getDate() + 1);
+      eventsByDate.set(curr.toISOString().slice(0, 10), []);
+      curr.setUTCDate(curr.getUTCDate() + 1);
     }
   }
 
-  for (const ev of events) {
+  const displayEvents = events.map(ev => (ev.start_at || ev.start_date) ? projectEventToTimeZone(ev, tz) : ev);
+  for (const ev of displayEvents) {
     const dateKey = ev.start.slice(0, 10);
     if (!eventsByDate.has(dateKey)) {
       eventsByDate.set(dateKey, []);
@@ -156,12 +164,13 @@ export function renderSharedScheduleHtml({ share, events = [], isExpired = false
     eventsByDate.get(dateKey).push(ev);
   }
 
+  const today = todayInTimeZone(tz, now);
+
   // Format date header
   function formatDateHeader(dateKey) {
-    const d = new Date(`${dateKey}T12:00:00`);
-    const today = new Date().toISOString().slice(0, 10);
+    const d = new Date(`${dateKey}T00:00:00Z`);
     const isToday = dateKey === today;
-    return `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS_KO[d.getDay()]})${isToday ? ' · 오늘' : ''}`;
+    return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${WEEKDAYS_KO[d.getUTCDay()]})${isToday ? ' · 오늘' : ''}`;
   }
 
   function formatEventTime(ev) {
@@ -173,8 +182,8 @@ export function renderSharedScheduleHtml({ share, events = [], isExpired = false
 
   let expirationNotice = '';
   if (share.expires_at) {
-    const exp = new Date(share.expires_at);
-    const expStr = `${exp.getFullYear()}.${exp.getMonth() + 1}.${exp.getDate()} ${String(exp.getHours()).padStart(2, '0')}:${String(exp.getMinutes()).padStart(2, '0')}`;
+    const exp = getDatePartsInTimeZone(new Date(share.expires_at), tz);
+    const expStr = `${exp.year}.${exp.month}.${exp.day} ${exp.timeStr}`;
     expirationNotice = `<span class="meta-tag exp">⏳ 만료: ${expStr}</span>`;
   } else {
     expirationNotice = `<span class="meta-tag exp never">상시 공유</span>`;

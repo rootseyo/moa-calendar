@@ -1,4 +1,5 @@
 import KoreanLunarCalendar from './vendor/korean-lunar-calendar.mjs';
+import { DEFAULT_TIMEZONE, isValidDateString, normalizeTimeZone, utcToZonedLocal, zonedLocalToUtc } from './timezone.js';
 
 export const EVENT_COLORS = ['sage','blue','peach','lavender','coral','rose','yellow','teal','orange','cyan','indigo','slate'];
 
@@ -149,6 +150,62 @@ export function repeatEventRanges(start, end, { frequency = 'weekly', calendarTy
   ranges.push({ start: newStart, end: newEnd });
  }
  return ranges;
+}
+
+// Timezone- and DST-aware recurring event expansion.
+// - All-day events expand purely on YYYY-MM-DD calendar dates (no timezone conversion).
+// - Timed events preserve the local wall-clock start time in `timeZone` across DST transitions
+//   and preserve the exact elapsed duration (endAt - startAt) for each occurrence in UTC.
+export function repeatUtcEventRanges({
+ startAt = null,
+ endAt = null,
+ startDate = null,
+ endDate = null,
+ allDay = false,
+ frequency = 'weekly',
+ calendarType = 'solar',
+ count = 1,
+ timeZone = DEFAULT_TIMEZONE,
+} = {}) {
+ if (allDay) {
+  if (!isValidDateString(startDate) || !isValidDateString(endDate) || endDate <= startDate) {
+   throw new RangeError('시작·종료 날짜를 확인해 주세요.');
+  }
+  const localRanges = repeatEventRanges(`${startDate}T00:00`, `${endDate}T00:00`, { frequency, calendarType, count });
+  return localRanges.map(r => ({
+   allDay: true,
+   startAt: null,
+   endAt: null,
+   startDate: r.start.slice(0, 10),
+   endDate: r.end.slice(0, 10),
+   start: r.start,
+   end: r.end,
+  }));
+ }
+ const tz = normalizeTimeZone(timeZone);
+ const startDateObj = startAt instanceof Date ? startAt : new Date(startAt);
+ const endDateObj = endAt instanceof Date ? endAt : new Date(endAt);
+ if (!Number.isFinite(startDateObj.getTime()) || !Number.isFinite(endDateObj.getTime()) || endDateObj <= startDateObj) {
+  throw new RangeError('시작·종료 시간을 확인해 주세요.');
+ }
+ const durationMs = endDateObj.getTime() - startDateObj.getTime();
+ const localStart = utcToZonedLocal(startDateObj, tz);
+ const dummyDurationMin = Math.max(1, Math.round(durationMs / 60000));
+ const localEnd = shiftLocalDateTime(localStart, 0, dummyDurationMin);
+ const localRanges = repeatEventRanges(localStart, localEnd, { frequency, calendarType, count });
+ return localRanges.map((r, idx) => {
+  const occStart = idx === 0 ? startDateObj : zonedLocalToUtc(r.start, tz);
+  const occEnd = new Date(occStart.getTime() + durationMs);
+  return {
+   allDay: false,
+   startAt: occStart.toISOString(),
+   endAt: occEnd.toISOString(),
+   startDate: null,
+   endDate: null,
+   start: occStart.toISOString(),
+   end: occEnd.toISOString(),
+  };
+ });
 }
 
 export function calculateDdayDiff(targetDateStr, todayDateStr) {

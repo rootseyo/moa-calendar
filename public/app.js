@@ -1,13 +1,14 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261208-share-links-v1';
-import { english, assigneeCopy } from './translations.js?v=20261208-share-links-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261208-tz-v1';
+import { english, assigneeCopy } from './translations.js?v=20261208-tz-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261208-share-links-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261208-tz-v1';
+import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-share-links-v1';
-import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261124-phase2-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
+import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -125,6 +126,93 @@ function saveSelectedCalendars(){
 }
 
 function dateKey(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function getActiveWorkspaceTimeZone(){
+ return current?.workspace_timezone||calendars[0]?.workspace_timezone||DEFAULT_TIMEZONE;
+}
+function getEffectiveTimeZone(){
+ return resolveTimeZone({
+  userTimeZone:me?.user?.timezone,
+  browserTimeZone:getBrowserTimeZone(),
+  workspaceTimeZone:getActiveWorkspaceTimeZone()
+ });
+}
+function todayKey(){return todayInTimeZone(getEffectiveTimeZone());}
+function dateFromKey(k){const [y,m,d]=String(k).split('-').map(Number);return new Date(y,m-1,d);}
+function withUtcEventPayload(payload,tz=getEffectiveTimeZone()){
+ if(!payload)return payload;
+ if(payload.all_day){
+  const startDate=payload.start_date||String(payload.start||'').slice(0,10);
+  const endDate=payload.end_date||String(payload.end||'').slice(0,10);
+  return {...payload,start:`${startDate}T00:00`,end:`${endDate}T00:00`,start_date:startDate,end_date:endDate,timezone:tz};
+ }
+ const startAt=zonedLocalToUtc(String(payload.start).slice(0,16),tz).toISOString();
+ const endAt=zonedLocalToUtc(String(payload.end).slice(0,16),tz).toISOString();
+ return {...payload,start:startAt,end:endAt,start_at:startAt,end_at:endAt,timezone:tz};
+}
+function buildTimeZoneOptionsHtml(selectedTz='',{includeAuto=false}={}){
+ const zones=getSupportedTimeZones();
+ const now=new Date();
+ const groups=new Map();
+ for(const tz of zones){
+  const slash=tz.indexOf('/');
+  const region=slash===-1?'UTC':tz.slice(0,slash);
+  if(!groups.has(region))groups.set(region,[]);
+  groups.get(region).push(tz);
+ }
+ let html='';
+ if(includeAuto){
+  const browserTz=getBrowserTimeZone();
+  const autoLabel=browserTz
+   ?`${tr('자동')} (${tr('브라우저 시간대')}: ${formatTimeZoneOptionLabel(browserTz,now)})`
+   :`${tr('자동')} (${tr('워크스페이스 시간대')}: ${formatTimeZoneOptionLabel(getActiveWorkspaceTimeZone(),now)})`;
+  html+=`<option value="" ${!selectedTz?'selected':''}>${esc(autoLabel)}</option>`;
+ }
+ for(const [region,list] of groups){
+  html+=`<optgroup label="${esc(region)}">${list.map(tz=>`<option value="${esc(tz)}" ${tz===selectedTz?'selected':''}>${esc(formatTimeZoneOptionLabel(tz,now))}</option>`).join('')}</optgroup>`;
+ }
+ return html;
+}
+function renderCalendarTzBadge(){
+ const badge=$('#calendar-tz-badge');
+ if(!badge)return;
+ const effectiveTz=getEffectiveTimeZone();
+ const browserTz=getBrowserTimeZone();
+ const differs=Boolean(browserTz&&effectiveTz!==browserTz);
+ badge.hidden=!differs;
+ if(differs){
+  const label=formatTimeZoneOptionLabel(effectiveTz);
+  badge.textContent=`🌐 ${label}`;
+  badge.title=`${tr('표시 시간대')}: ${label} (${tr('브라우저 시간대')}: ${browserTz})`;
+ }
+ const footer=$('.calendar-footer span');
+ if(footer)footer.textContent=getCalendarFooterText();
+}
+function reprojectLoadedEvents(){
+ const tz=getEffectiveTimeZone();
+ events=events.map(ev=>projectEventToTimeZone(ev,tz));
+ renderCalendarTzBadge();
+ scheduleBrowserReminders();
+}
+function updateUserTimezoneSettingsUI(){
+ const select=$('#user-timezone-select');
+ const hint=$('#user-timezone-hint');
+ if(!select)return;
+ const savedTz=me?.user?.timezone||'';
+ select.innerHTML=buildTimeZoneOptionsHtml(savedTz,{includeAuto:true});
+ select.value=savedTz;
+ select.disabled=!me?.user||sandboxMode;
+ if(hint){
+  const effectiveTz=getEffectiveTimeZone();
+  const browserTz=getBrowserTimeZone();
+  if(savedTz&&browserTz&&savedTz!==browserTz){
+   hint.textContent=`${tr('현재 표시 시간대')}: ${formatTimeZoneOptionLabel(effectiveTz)} · ${tr('브라우저 시간대')}: ${browserTz}`;
+  }else if(savedTz){
+   hint.textContent=`${tr('현재 표시 시간대')}: ${formatTimeZoneOptionLabel(effectiveTz)}`;
+  }else{
+   hint.textContent=`${tr('자동 설정 시 브라우저 시간대, 없으면 워크스페이스 시간대를 사용해요.')} (${formatTimeZoneOptionLabel(effectiveTz)})`;
+  }
+ }
+}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tr=s=>translateMessage(s);
 const laneCopy=assigneeCopy[locale]||assigneeCopy.en;
@@ -384,6 +472,9 @@ async function boot(){
   }
   const pathSlug=location.pathname.replace(/^\/+/,'').split('/')[0];
   current=calendars.find(c=>c.slug===pathSlug||c.id===pathSlug) || calendars.find(c=>c.id===sessionStorage.getItem('calendar')) || calendars[0];
+  selected=todayKey();
+  const initToday=dateFromKey(selected);
+  month=new Date(initToday.getFullYear(),initToday.getMonth(),1);
   initSelectedCalendars();
   renderShell();
   renderCalendar();
@@ -518,11 +609,16 @@ let rightCollapsed = localStorage.getItem('moa_right_collapsed') === 'true';
 let updateSidebarState, updateRightState;
 
 function formatKoreanTime(timeStr){
- if(locale==='en')return new Date(timeStr).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
  if(!timeStr) return '';
- const [hStr, mStr] = timeStr.slice(11).split(':');
+ const [hStr, mStr] = timeStr.slice(11, 16).split(':');
  const h = parseInt(hStr, 10);
  const m = parseInt(mStr, 10);
+ if(!Number.isFinite(h)||!Number.isFinite(m)) return '';
+ if(locale==='en'){
+  const period = h < 12 ? 'AM' : 'PM';
+  const displayH = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  return `${displayH}:${String(m).padStart(2,'0')} ${period}`;
+ }
  const period = h < 12 ? '오전' : '오후';
  const displayH = h === 0 ? 12 : h > 12 ? h - 12 : h;
  if (m === 0) {
@@ -690,9 +786,10 @@ function renderCalendarListUI(){
 function getCalendarFooterText(){
  const reg=getActiveRegion();
  const regName=getRegionName(reg,locale);
+ const tzLabel=formatTimeZoneOptionLabel(getEffectiveTimeZone());
  const weatherPart=isWeatherEnabled()?(locale==='en'?` · Weather: ${getWeatherLocationDisplayName(weatherLocation,'en')}`:` · 날씨: ${getWeatherLocationDisplayName(weatherLocation,'ko')}`):'';
- if(reg==='none')return (locale==='en'?'Calendar time zone · Korea (KST) · No holidays':'기준 시간 · 한국 (KST) · 공휴일 없음')+weatherPart;
- return (locale==='en'?`Calendar time zone · Korea (KST) · Holidays: ${regName}`:`기준 시간 · 한국 (KST) · 공휴일: ${regName}`)+weatherPart;
+ if(reg==='none')return (locale==='en'?`Time zone · ${tzLabel} · No holidays`:`표시 시간대 · ${tzLabel} · 공휴일 없음`)+weatherPart;
+ return (locale==='en'?`Time zone · ${tzLabel} · Holidays: ${regName}`:`표시 시간대 · ${tzLabel} · 공휴일: ${regName}`)+weatherPart;
 }
 
 const settingsSections={
@@ -783,7 +880,7 @@ function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
  if(section==='google')prepareGoogleImport();
  if(section==='migrate')loadMigrationSources();
  if(section==='workspaces')loadWorkspaceSettings();
- if(section==='preferences'){updatePushSettingsUI();updateWeatherSettingsUI();}
+ if(section==='preferences'){updateUserTimezoneSettingsUI();updatePushSettingsUI();updateWeatherSettingsUI();}
  window.scrollTo(0,0);
  $('#settings-page-title').focus({preventScroll:true});
 }
@@ -889,7 +986,7 @@ function renderShell(){
       <div id="quick-add-preview" class="quick-add-preview" hidden aria-live="polite"></div>
       <p class="quick-add-hint" id="quick-add-hint" ${(()=>{try{return localStorage.getItem('moa_quick_add_used')==='1'?'hidden':''}catch{return ''}})()}>💡 ${tr('날짜 · 시간 · @장소 · #태그를 자연스럽게 적으면 알아서 채워져요. 예: 금요일 저녁 7시 @홍대 생일파티 #약속')}</p>
      </form>
-     <div class="calendar-meta"><span id="calendar-meta-chips">${renderCalendarMetaChips()}</span><span id="sync-status" role="status">연결 중</span></div>
+     <div class="calendar-meta"><span id="calendar-meta-chips">${renderCalendarMetaChips()}</span><button type="button" id="calendar-tz-badge" class="calendar-tz-badge" hidden aria-label="시간대 설정"></button><span id="sync-status" role="status">연결 중</span></div>
      <div id="task-board-view" class="task-board-view" hidden></div>
      <section id="wiki-view" hidden></section>
      <div id="calendar"></div>
@@ -1029,11 +1126,13 @@ function renderShell(){
  $('#prev').onclick=()=>movePeriod(-1);
  $('#next').onclick=()=>movePeriod(1);
  $('#today').onclick=()=>{
-  const now=new Date();
+  const key=todayKey();
+  const now=dateFromKey(key);
   month=new Date(now.getFullYear(),now.getMonth(),1);
-  selected=dateKey(now);
+  selected=key;
   renderCalendar();
  };
+ if($('#calendar-tz-badge'))$('#calendar-tz-badge').onclick=()=>openSettingsPage('preferences');
 
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{
   if(boardInbox.getWorkspaceMode()!=='calendar')setCalendarWorkspace('calendar');
@@ -1163,8 +1262,9 @@ async function loadAllSelectedEvents(){
    const [eventResult,monthlyResult]=await Promise.allSettled([api(`/api/calendars/${cal.id}/events`),api(`/api/calendars/${cal.id}/monthly-items`)]);
    const list=eventResult.status==='fulfilled'?eventResult.value:[];
    const calColor=getCalendarColor(cal);
+   const tz=getEffectiveTimeZone();
    return {monthly:monthlyResult.status==='fulfilled'?monthlyResult.value:[],monthlyError:monthlyResult.status==='rejected',events:list.map(ev=>({
-    ...ev,
+    ...projectEventToTimeZone(ev,tz),
     calendar_id:cal.id,
     calendar_name:cal.name,
     calendar_color:calColor,
@@ -1241,7 +1341,7 @@ function syncCalendarStreams(){
     stream.addEventListener('inbox',e=>boardInbox.handleIncomingInboxEvent(e.data));
     stream.addEventListener('tasks',()=>boardInbox.handleTasksStreamEvent());
     stream.addEventListener('profile',async()=>{
-     try{const account=await api('/api/me');if(account.user?.id===me.user?.id){me.user=account.user;renderAccountName();}}catch(error){toast(error.message);}
+     try{const account=await api('/api/me');if(account.user?.id===me.user?.id){me.user=account.user;renderAccountName();reprojectLoadedEvents();renderCalendar();}}catch(error){toast(error.message);}
     });
     stream.addEventListener('calendar',()=>refreshCalendarMetadata().catch(e=>toast(e.message)));
     stream.addEventListener('members',()=>{if(isSettingsPanel('calendar')&&managedCalendar?.id===calId)loadCalendarDetails(false);});
@@ -1505,7 +1605,7 @@ window.handleMoaWidgetAction=function(action,date,eventId){
   renderCalendar();
  }
  if(action==='new_event'||action==='new-event'){
-  const targetDate=date||selected||new Date().toISOString().slice(0,10);
+  const targetDate=date||selected||todayKey();
   setTimeout(()=>{
    openEvent(null,`${targetDate}T09:00`,`${targetDate}T10:00`);
   },80);
@@ -1527,8 +1627,9 @@ function scheduleBrowserReminders(){
  browserReminderTimers.forEach(timer=>clearTimeout(timer)); browserReminderTimers=[];
  if(!('Notification' in window)||Notification.permission!=='granted')return;
  const now=Date.now();
+ const tz=getEffectiveTimeZone();
  for(const ev of events){if(!ev.reminder_enabled||ev.is_cancelled)continue;
-  const start=new Date(`${ev.start}:00`).getTime(), due=start-Number(ev.reminder_minutes||10)*60000, delay=due-now;
+  const start=ev.start_at?Date.parse(ev.start_at):zonedLocalToUtc(String(ev.start).slice(0,16),tz).getTime(), due=start-Number(ev.reminder_minutes||10)*60000, delay=due-now;
   if(delay<0||delay>2147480000)continue;
   browserReminderTimers.push(setTimeout(()=>{
    if(Notification.permission==='granted'){
@@ -1851,7 +1952,7 @@ function renderDdayWidgets(){
   bar.innerHTML='';
   return;
  }
- const today=dateKey(new Date());
+ const today=todayKey();
  const sorted=sortDdayEvents(ddayEvents,getSavedDdayOrder());
  const canReorder=sorted.length>1;
  bar.hidden=false;
@@ -1956,6 +2057,7 @@ function renderCalendar(){
  renderSelectedDate();
  renderPresence();
  renderMobileMenu();
+ renderCalendarTzBadge();
 }
 
 function renderAgendaItem(e){
@@ -2285,7 +2387,7 @@ function renderMonthView(){
   weekAllocations.push(allocateWeekSlots(weekKeys));
  }
 
- const todayKey=dateKey(new Date());
+ const todayKeyStr=todayKey();
  $('#calendar').innerHTML=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div><div class="month-grid ${layout.extended?'is-extended':''}"${layout.rowMin?` style="--month-row-min:${layout.rowMin}px"`:''}>${days.map((day,i)=>{
   const {d,key,items,holiday}=day;
   const col=i%7;
@@ -2305,12 +2407,12 @@ function renderMonthView(){
   const isOutside=d.getMonth()!==month.getMonth()&&!inNextMonth;
   const monthStartLabel=inNextMonth&&d.getDate()===1?`<span class="month-start-label">${esc(d.toLocaleDateString(locale,{month:'short'}))}</span>`:'';
   // Weather only for today/future days in this month; lunar dates only for this month (less noise per cell)
-  const showWeather=!isOutside&&key>=todayKey;
+  const showWeather=!isOutside&&key>=todayKeyStr;
 
   return `<div class="day ${isOutside?'outside':''} ${inNextMonth?'next-month':''} ${monthStartLabel?'month-first':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
    <div class="day-header-row">
     <div class="calendar-date-pair">
-     <button class="day-number ${key===dateKey(new Date())?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
+     <button class="day-number ${key===todayKeyStr?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
      ${monthStartLabel}
      ${showWeather?renderWeatherBadge(key,'month'):''}
     </div>
@@ -2383,11 +2485,11 @@ function renderAssigneeView(){
 
 async function saveLaneDrop(event,update){
  try{
-  await api('/api/calendars/'+event.calendar_id+'/events/'+event.id,'PUT',{
+  await api('/api/calendars/'+event.calendar_id+'/events/'+event.id,'PUT',withUtcEventPayload({
    title:event.title,start:update.start,end:update.end,color:event.color,
    all_day:event.all_day,category:event.category||'',notes:event.notes||'',
    version:event.version,assignee_id:update.assignee_id,
-  });
+  }));
   toast(laneCopy.saved);
  }catch(error){
   toast(error.status===409?laneCopy.conflict:error.message);
@@ -2439,9 +2541,10 @@ function renderWeekView(){
   const d=new Date(weekStart);
   d.setDate(weekStart.getDate()+i);
   const key=dateKey(d),items=dayEvents(key),holiday=getHoliday(key);
-  const isToday=key===dateKey(new Date());
+  const todayStr=todayKey();
+  const isToday=key===todayStr;
   const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
-  const showWeather=key>=dateKey(new Date());
+  const showWeather=key>=todayStr;
   return `<div class="week-col ${key===selected?'is-selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
    <div class="week-col-header">
      <div class="day-name">${dayNames[i]}</div>
@@ -2842,7 +2945,7 @@ async function resizeEventDuration(ev,newEndStr){
  };
  const targetCalId=ev.calendar_id||current?.id;
  try{
-  await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'PUT',updatedPayload);
+  await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'PUT',withUtcEventPayload(updatedPayload));
   toast(`'${ev.title}' 일정의 시간을 변경했어요.`);
   await loadAllSelectedEvents();
   renderCalendar();
@@ -2892,14 +2995,14 @@ async function moveEventDate(ev,newDate,dropHour){
 
  const targetCalId=ev.calendar_id||current?.id;
  try{
-  await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'PUT',updatedPayload);
+  await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'PUT',withUtcEventPayload(updatedPayload));
   selected=newDate;
   await loadAllSelectedEvents();
   renderCalendar();
   toast(`일정을 ${newDate}로 이동했어요.`,{action:{label:undoLabel(),onClick:async()=>{
    const fresh=events.find(x=>x.id===ev.id);
    try{
-    await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'PUT',{...updatedPayload,start:ev.start,end:ev.end,version:fresh?.version??updatedPayload.version+1});
+    await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'PUT',withUtcEventPayload({...updatedPayload,start:ev.start,end:ev.end,version:fresh?.version??updatedPayload.version+1}));
     selected=origStartDate;
     await loadAllSelectedEvents();
     renderCalendar();
@@ -2942,7 +3045,7 @@ async function copyAndPasteEvent(targetDate){
  };
 
  try{
-  await api(`/api/calendars/${targetCalId}/events`,'POST',payload);
+  await api(`/api/calendars/${targetCalId}/events`,'POST',withUtcEventPayload(payload));
   selectedCalendarIds.add(targetCalId);saveSelectedCalendars();
   selected=targetDate;
   toast(`'${copiedEvent.title}' 일정을 ${targetDate}에 붙여넣었어요.`);
@@ -2974,7 +3077,7 @@ async function deleteEventById(ev){
   toast(translateMessage('일정을 삭제했어요.'),deletedSeriesFuture?{}:{action:{label:undoLabel(),onClick:async()=>{
    const restore={title:ev.title,start:ev.start,end:ev.end,color:ev.color,all_day:Boolean(ev.all_day),category:ev.category||'',notes:ev.notes||'',location:ev.location||'',is_todo:Boolean(ev.is_todo),is_dday:Boolean(ev.is_dday),is_cancelled:Boolean(ev.is_cancelled),reminder_enabled:Boolean(ev.reminder_enabled),reminder_minutes:ev.reminder_minutes||10};
    try{
-    await api(`/api/calendars/${targetCalId}/events`,'POST',restore);
+    await api(`/api/calendars/${targetCalId}/events`,'POST',withUtcEventPayload(restore));
     await loadAllSelectedEvents();
     renderCalendar();
     toast(tr('일정을 되살렸어요.'));
@@ -3166,6 +3269,14 @@ function updateEventDateInputs(allDay,start,end){
  f.elements.end.value=end;
  $('#event-start-label').textContent=allDay?'시작 날짜':'시작 시간';
  $('#event-end-label').textContent=allDay?'종료 날짜':'종료 시간';
+ const tzHint=$('#event-timezone-hint');
+ if(tzHint){
+  tzHint.hidden=Boolean(allDay);
+  if(!allDay){
+   const effectiveTz=getEffectiveTimeZone();
+   tzHint.textContent=`🌐 ${tr('시간대')}: ${formatTimeZoneOptionLabel(effectiveTz)}`;
+  }
+ }
 }
 $('#event-form').elements.all_day.onchange=e=>{
  const f=$('#event-form'),start=f.elements.start.value,end=f.elements.end.value;
@@ -3340,19 +3451,23 @@ $('#event-form').onsubmit=async e=>{
  }
  if(b.all_day){
   if(!b.start||!b.end||b.end<b.start){f.querySelector('.form-error').textContent='종료 날짜는 시작 날짜와 같거나 이후여야 해요.';return;}
-  b.start=`${b.start}T00:00`;
-  b.end=`${shiftDate(b.end,1)}T00:00`;
+  b.start_date=b.start;
+  b.end_date=shiftDate(b.end,1);
+  b.start=`${b.start_date}T00:00`;
+  b.end=`${b.end_date}T00:00`;
  }
  if(editing)b.version=editing.version;
  const targetCalId=$('#event-calendar-select')?.value||defaultCalendar()?.id;
  if(!targetCalId){f.querySelector('.form-error').textContent='편집할 수 있는 캘린더가 없어요.';return;}
  const sourceCalId=editing?(editing.calendar_id||current.id):targetCalId;
  b.calendar_id=targetCalId;
+ let requestBody;
+ try{requestBody=withUtcEventPayload(b);}catch(err){f.querySelector('.form-error').textContent=tr(err.message||'날짜와 시간을 확인해 주세요.');return;}
  const submit=f.querySelector('[type=submit]');
  const submitText=submit.textContent;
  f.dataset.saving='true';submit.disabled=true;submit.textContent='저장 중…';
  try{
-  const result=await api(`/api/calendars/${sourceCalId}/events${editing?`/${editing.id}`:''}`,editing?'PUT':'POST',b);
+  const result=await api(`/api/calendars/${sourceCalId}/events${editing?`/${editing.id}`:''}`,editing?'PUT':'POST',requestBody);
   $('#event-dialog').close();
   selectedCalendarIds.add(targetCalId);saveSelectedCalendars();
   if(!editing&&!sandboxMode){
@@ -3382,6 +3497,8 @@ let workspaces=[],selectedWorkspaceId='';
 const workspaceRoleOptions=selected=>Object.entries(WORKSPACE_ROLE_LABELS).map(([value,label])=>`<option value="${value}" ${value===selected?'selected':''}>${esc(tr(label))}</option>`).join('');
 async function loadWorkspaceSettings(){
  const detail=$('#workspace-detail');
+ const createTz=$('#workspace-create-timezone');
+ if(createTz)createTz.innerHTML=buildTimeZoneOptionsHtml(getEffectiveTimeZone());
  try{workspaces=await api('/api/workspaces');}
  catch(e){detail.innerHTML=`<p class="form-error">${esc(e.message)}</p>`;return;}
  if(!workspaces.some(w=>w.id===selectedWorkspaceId))selectedWorkspaceId=(workspaces.find(w=>w.kind==='team')||workspaces[0])?.id||'';
@@ -3396,6 +3513,11 @@ async function renderWorkspaceDetail(){
  catch(e){detail.innerHTML=`<p class="form-error">${esc(e.message)}</p>`;return;}
  const {workspace,role,members,invites,logo}=data;
  const isAdmin=role==='admin'&&workspace.kind==='team';
+ const canEditTz=role==='admin';
+ const wsTz=workspace.timezone||DEFAULT_TIMEZONE;
+ const timezoneBlock=canEditTz
+  ?`<form id="workspace-timezone-form" class="workspace-timezone-form"><label>${esc(tr('워크스페이스 시간대'))}<select id="workspace-timezone-select" aria-label="${esc(tr('워크스페이스 시간대'))}">${buildTimeZoneOptionsHtml(wsTz)}</select></label><button type="submit" class="secondary">${esc(tr('저장'))}</button></form>`
+  :`<p class="workspace-timezone-readonly">${esc(tr('워크스페이스 시간대'))}: <strong>${esc(formatTimeZoneOptionLabel(wsTz))}</strong></p>`;
  const logoPreview=logo?.kind==='upload'?`<img src="/api/workspaces/${encodeURIComponent(workspace.id)}/logo?v=${esc(logo.version)}" alt="" width="48" height="48">`:logo?.kind==='url'?`<small class="workspace-logo-url">${esc(logo.url)}</small>`:`<small>${esc(tr('로고 없음'))}</small>`;
  const logoBlock=isAdmin?`<h3>${esc(tr('공유 페이지 로고'))}</h3><p class="settings-card-description">${esc(tr('고객용 공유 링크 페이지에 워크스페이스 이름과 함께 보여요. PNG, JPEG, WebP, GIF · 256KB 이하.'))}</p>
   <div class="workspace-logo"><span class="workspace-logo-preview">${logoPreview}</span>
@@ -3413,6 +3535,7 @@ async function renderWorkspaceDetail(){
  const inviteRows=invites.map(i=>`<li class="workspace-invite"><span class="workspace-role-pill">${esc(tr(WORKSPACE_ROLE_LABELS[i.role]))}</span><small>${esc(tr('만료'))} ${esc(new Date(Number(i.expires)).toLocaleDateString(locale==='en'?'en-US':locale==='ja'?'ja-JP':'ko-KR'))}</small><button type="button" class="secondary" data-workspace-revoke="${esc(i.id)}">${esc(tr('초대 취소'))}</button></li>`).join('');
  detail.innerHTML=`${workspace.kind==='personal'?`<p class="settings-card-description">${esc(tr('개인 워크스페이스에는 내가 만든 캘린더가 들어 있어요. 팀과 함께 쓰려면 새 팀 워크스페이스를 만드세요.'))}</p>`:''}
   ${isAdmin?`<form id="workspace-rename-form" class="workspace-rename"><label>${esc(tr('워크스페이스 이름'))}<input id="workspace-rename-input" maxlength="80" required value="${esc(workspace.name)}"></label><button type="submit" class="secondary">${esc(tr('저장'))}</button></form>`:''}
+  ${timezoneBlock}
   <p class="settings-card-description">${esc(tr('내 역할'))}: ${esc(tr(WORKSPACE_ROLE_LABELS[role]))} · ${esc(tr('워크스페이스 캘린더'))} ${summary?.calendar_count??0}</p>
   <h3>${esc(tr('워크스페이스 멤버'))}</h3><ul class="workspace-member-list">${memberRows}</ul>
   ${logoBlock}
@@ -3428,7 +3551,7 @@ $('#workspace-create-form').onsubmit=async e=>{
  e.preventDefault();
  $('#workspace-create-error').textContent='';
  try{
-  const created=await api('/api/workspaces','POST',{name:$('#workspace-name-input').value});
+  const created=await api('/api/workspaces','POST',{name:$('#workspace-name-input').value,timezone:$('#workspace-create-timezone')?.value||undefined});
   selectedWorkspaceId=created.id;e.target.reset();toast(tr('워크스페이스를 만들었어요.'));await loadWorkspaceSettings();
  }catch(err){$('#workspace-create-error').textContent=err.message;}
 };
@@ -3441,9 +3564,38 @@ $('#workspace-detail').addEventListener('submit',e=>{
   workspaceAction(()=>api(`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}/logo`,'PUT',{url}),'로고를 저장했어요.');
   return;
  }
+ if(e.target.id==='workspace-timezone-form'){
+  e.preventDefault();
+  const timezone=$('#workspace-timezone-select').value;
+  workspaceAction(async()=>{
+   await api(`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}`,'PATCH',{timezone});
+   calendars=await api('/api/calendars');
+   if(current)current=calendars.find(c=>c.id===current.id)||current;
+   try{localStorage.setItem('moa_cached_calendars',JSON.stringify(calendars));}catch{}
+   reprojectLoadedEvents();
+   renderCalendar();
+  },'워크스페이스 시간대를 저장했어요.');
+  return;
+ }
  if(e.target.id!=='workspace-rename-form')return;
  e.preventDefault();
  workspaceAction(()=>api(`/api/workspaces/${encodeURIComponent(selectedWorkspaceId)}`,'PATCH',{name:$('#workspace-rename-input').value}),'워크스페이스 이름을 저장했어요.');
+});
+$('#user-timezone-select')?.addEventListener('change',async e=>{
+ if(!me?.user||sandboxMode)return;
+ const nextTz=e.target.value||null;
+ try{
+  const result=await api('/api/me','PATCH',{timezone:nextTz});
+  me.user={...me.user,timezone:result.user?.timezone??null};
+  try{localStorage.setItem('moa_cached_me',JSON.stringify(me));}catch{}
+  updateUserTimezoneSettingsUI();
+  reprojectLoadedEvents();
+  renderCalendar();
+  toast(tr('시간대를 저장했어요.'));
+ }catch(err){
+  updateUserTimezoneSettingsUI();
+  toast(err.message);
+ }
 });
 $('#workspace-detail').addEventListener('change',e=>{
  if(e.target.id==='workspace-logo-file'){
@@ -3577,7 +3729,7 @@ function renderCustomerLinks(){
    :`<button type="button" class="text-button danger" data-link-delete="${esc(link.id)}">${esc(tr('목록에서 삭제'))}</button>`}</div>
  </li>`).join('');
 }
-const toLocalInputValue=iso=>{const d=new Date(iso),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;};
+const toLocalInputValue=iso=>utcToZonedLocal(iso,getEffectiveTimeZone());
 function syncCustomerLinkFilter(){
  const assignees=$('#customer-link-form').querySelector('[name="customer-link-filter"]:checked')?.value==='assignees';
  $('#customer-link-assignees').hidden=!assignees;
@@ -3633,7 +3785,7 @@ $('#customer-link-form').onsubmit=async e=>{
  if(filter==='assignees'&&!payload.assignee_ids.length){errorEl.textContent=tr('담당자를 한 명 이상 선택해 주세요.');return;}
  if(payload.range_start&&payload.range_end&&payload.range_end<payload.range_start){errorEl.textContent=tr('날짜 범위를 확인해 주세요.');return;}
  const expiresInput=$('#customer-link-expires');
- if(!editingCustomerLink||expiresInput.value!==expiresInput.dataset.initial)payload.expires_at=expiresInput.value?new Date(expiresInput.value).toISOString():null;
+ if(!editingCustomerLink||expiresInput.value!==expiresInput.dataset.initial)payload.expires_at=expiresInput.value?zonedLocalToUtc(expiresInput.value,getEffectiveTimeZone()).toISOString():null;
  const editing=editingCustomerLink;
  const submit=form.querySelector('[type="submit"]');
  submit.disabled=true;
@@ -4802,7 +4954,7 @@ function openScheduleShareDialog(){
 
  const targetDateInput=$('#share-target-date');
  if(targetDateInput){
-  targetDateInput.value=selected||dateKey(new Date());
+  targetDateInput.value=selected||todayKey();
  }
 
  $('#create-share-error').textContent='';
@@ -5023,7 +5175,7 @@ async function handleCreateScheduleShare(event){
   if(expiresChoice==='custom'){
    const customVal=$('#share-custom-expires').value;
    if(!customVal)throw new Error('만료 일시를 선택해 주세요.');
-   expiresIn=new Date(customVal).toISOString();
+   expiresIn=zonedLocalToUtc(customVal,getEffectiveTimeZone()).toISOString();
   }
   const title=$('#share-title-input').value.trim();
 
@@ -5094,7 +5246,7 @@ function attachQuickAddHandlers(){
  if(!form||!input)return;
 
  const updatePreview=()=>{
-  const parsed=parseQuickAddInput(input.value,{baseDate:new Date(),defaultDate:selected,locale});
+  const parsed=parseQuickAddInput(input.value,{baseDateKey:todayKey(),defaultDate:selected,locale});
   if(!parsed||!preview){
    if(preview){preview.hidden=true;preview.innerHTML='';}
    $('#quick-add-hint')?.classList.remove('is-previewing');
@@ -5128,7 +5280,7 @@ function attachQuickAddHandlers(){
  form.addEventListener('submit',async e=>{
   e.preventDefault();
   if(form.dataset.saving==='true')return;
-  const parsed=parseQuickAddInput(input.value,{baseDate:new Date(),defaultDate:selected,locale});
+  const parsed=parseQuickAddInput(input.value,{baseDateKey:todayKey(),defaultDate:selected,locale});
   if(!parsed){
    input.focus();
    return;
@@ -5138,7 +5290,7 @@ function attachQuickAddHandlers(){
   form.dataset.saving='true';
   if(submitBtn)submitBtn.disabled=true;
   try{
-   await api(`/api/calendars/${target.id}/events`,'POST',parsed);
+   await api(`/api/calendars/${target.id}/events`,'POST',withUtcEventPayload(parsed));
    input.value='';
    try{localStorage.setItem('moa_quick_add_used','1');}catch{}
    if($('#quick-add-hint'))$('#quick-add-hint').hidden=true;
@@ -5473,7 +5625,7 @@ function openPollDialog(){
  form.reset();
  container.innerHTML='';
  $('#poll-error').textContent='';
- const base=selected||dateKey(new Date());
+ const base=selected||todayKey();
  const nextDay=shiftDate(base,1);
  addPollOptionRow(`${base}T19:00`,`${base}T21:00`);
  addPollOptionRow(`${nextDay}T19:00`,`${nextDay}T21:00`);
@@ -5482,7 +5634,7 @@ function openPollDialog(){
 }
 
 $('#poll-add-option-btn')?.addEventListener('click',()=>{
- const base=selected||dateKey(new Date());
+ const base=selected||todayKey();
  addPollOptionRow(`${base}T14:00`,`${base}T16:00`);
 });
 $('#poll-create-form')?.addEventListener('submit',async e=>{

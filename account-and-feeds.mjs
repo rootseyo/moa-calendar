@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { releaseUserWorkspaces } from './workspaces.mjs';
+import { DEFAULT_TIMEZONE, normalizeTimeZone } from './public/timezone.js';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -294,19 +295,24 @@ export async function revokeCalendarIcalFeed({ run, calendarId }) {
 
 export async function loadCalendarEventsByFeedToken({ one, all, token }) {
   const feed = await one(
-    `SELECT f.calendar_id, c.name AS calendar_name
+    `SELECT f.calendar_id, c.name AS calendar_name, w.timezone AS workspace_timezone
      FROM calendar_ical_feeds f
      JOIN calendars c ON c.id = f.calendar_id
+     LEFT JOIN workspaces w ON w.id = c.workspace_id
      WHERE f.token = $1 AND c.status = 'ACTIVE'`,
     token
   );
   if (!feed) return null;
+  const timeZone = normalizeTimeZone(feed.workspace_timezone, DEFAULT_TIMEZONE);
   const events = await all(
-    `SELECT id, title, start, "end", all_day, category, notes, location
+    `SELECT id, title, start, "end", start_at, end_at,
+            to_char(start_date, 'YYYY-MM-DD') AS start_date,
+            to_char(end_date, 'YYYY-MM-DD') AS end_date,
+            all_day, category, notes, location
      FROM events
      WHERE calendar_id = $1 AND (is_cancelled IS NOT TRUE)
-     ORDER BY start ASC`,
-    feed.calendar_id
+     ORDER BY COALESCE(start_at, (start_date::timestamp AT TIME ZONE $2)) ASC`,
+    feed.calendar_id, timeZone
   );
-  return { calendarName: feed.calendar_name, events };
+  return { calendarName: feed.calendar_name, timeZone, events };
 }

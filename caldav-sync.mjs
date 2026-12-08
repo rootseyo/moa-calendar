@@ -116,16 +116,20 @@ export function createSyncEngine({
                 // Remote updated!
                 await client.query(`
                   UPDATE events
-                  SET title = $1, start = $2, "end" = $3, all_day = $4, notes = $5, version = version + 1
+                  SET title = $1, start = $2, "end" = $3, all_day = $4, notes = $5, start_at = $8, end_at = $9, start_date = $10, end_date = $11, version = version + 1
                   WHERE id = $6 AND calendar_id = $7
                 `, [
                   ev.title,
-                  ev.start,
-                  ev.end,
+                  ev.allDay ? ev.start : (ev.startAt || ev.start),
+                  ev.allDay ? ev.end : (ev.endAt || ev.end),
                   ev.allDay,
                   ev.notes,
                   existingMapping.local_event_id,
                   ec.calendar_id,
+                  ev.allDay ? null : (ev.startAt || null),
+                  ev.allDay ? null : (ev.endAt || null),
+                  ev.allDay ? (ev.startDate || ev.start.slice(0, 10)) : null,
+                  ev.allDay ? (ev.endDate || ev.end.slice(0, 10)) : null,
                 ]);
 
                 await client.query(`
@@ -140,18 +144,22 @@ export function createSyncEngine({
               // New remote event -> insert into DWM events and mappings
               const localEventId = randomUUID();
               await client.query(`
-                INSERT INTO events(id, calendar_id, title, start, "end", color, notes, category, all_day, version)
-                VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+                INSERT INTO events(id, calendar_id, title, start, "end", color, notes, category, all_day, start_at, end_at, start_date, end_date, version)
+                VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1)
               `, [
                 localEventId,
                 ec.calendar_id,
                 ev.title,
-                ev.start,
-                ev.end,
+                ev.allDay ? ev.start : (ev.startAt || ev.start),
+                ev.allDay ? ev.end : (ev.endAt || ev.end),
                 eventColor,
                 ev.notes,
                 'iCloud',
                 ev.allDay,
+                ev.allDay ? null : (ev.startAt || null),
+                ev.allDay ? null : (ev.endAt || null),
+                ev.allDay ? (ev.startDate || ev.start.slice(0, 10)) : null,
+                ev.allDay ? (ev.endDate || ev.end.slice(0, 10)) : null,
               ]);
 
               await client.query(`
@@ -241,6 +249,10 @@ export function createSyncEngine({
           title: localEvent.title,
           start: localEvent.start,
           end: localEvent.end,
+          startAt: localEvent.start_at,
+          endAt: localEvent.end_at,
+          startDate: localEvent.start_date,
+          endDate: localEvent.end_date,
           allDay: localEvent.all_day,
           notes: localEvent.notes,
         });
@@ -328,6 +340,10 @@ export function createSyncEngine({
         title: ev.title,
         start: ev.start,
         end: ev.end,
+        startAt: ev.start_at,
+        endAt: ev.end_at,
+        startDate: ev.start_date,
+        endDate: ev.end_date,
         allDay: ev.all_day,
         notes: ev.notes,
       });
@@ -365,6 +381,10 @@ export function createSyncEngine({
         title: ev.title,
         start: ev.start,
         end: ev.end,
+        startAt: ev.start_at,
+        endAt: ev.end_at,
+        startDate: ev.start_date,
+        endDate: ev.end_date,
         allDay: ev.all_day,
         notes: ev.notes,
         sequence: (ev.version || 1),

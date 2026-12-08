@@ -1,31 +1,70 @@
 import {randomUUID, createHash} from 'node:crypto';
 import {isValidLocalDateTime, EVENT_COLORS} from './public/event-utils.js';
+import {DEFAULT_TIMEZONE, normalizeTimeZone, formatZonedIsoOffset, dayRangeUtc, utcToZonedLocal, parseToUtcDate, formatDateValue, projectEventToTimeZone} from './public/timezone.js';
 import {fetchCalendarEvents, hexToClosestDwmColor} from './caldav.mjs';
 import {decryptSecret, hasCalendarScope, GOOGLE_CALENDAR_LIST_SCOPE} from './google-tokens.mjs';
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const MAX_EVENTS=30000;
-export function migrationWindow(from,to){
+export function migrationWindow(from,to,timeZone=DEFAULT_TIMEZONE){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(to||'')||!isValidLocalDateTime(from+'T00:00')||!isValidLocalDateTime(to+'T00:00')||from>to)throw error('가져올 시작일과 종료일을 확인해 주세요.');
  if(to>'9998-12-31')throw error('가져올 종료일은 9998년까지 지정할 수 있습니다.');
+ const tz=normalizeTimeZone(timeZone);
  const end=new Date(to+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+1);
- return {start:from+'T00:00',end:end.toISOString().slice(0,16),timeMin:from+'T00:00:00+09:00',timeMax:end.toISOString().slice(0,10)+'T00:00:00+09:00'};
+ const endDate=end.toISOString().slice(0,10);
+ const bounds=dayRangeUtc(from,endDate,tz);
+ return {
+  fromDate:from,
+  toDateExclusive:endDate,
+  start:from+'T00:00',
+  end:end.toISOString().slice(0,16),
+  startUtc:bounds.startIso,
+  endUtc:bounds.endIso,
+  timeMin:formatZonedIsoOffset(from+'T00:00',tz),
+  timeMax:formatZonedIsoOffset(endDate+'T00:00',tz),
+  timeZone:tz
+ };
 }
-export function normalizeMigrationEvent(event,source,userId){
+export function normalizeMigrationEvent(event,source,userId,timeZone=DEFAULT_TIMEZONE){
  if(event.status?.toLowerCase()==='cancelled')return null;
  if(event.rrule)throw error('반복 일정의 개별 날짜를 조회하지 못했습니다. 기간을 줄여 다시 시도해 주세요.',502);
- let start=event.start,end=event.end,allDay=Boolean(event.all_day??event.allDay),identity=event.id||event.uid;
+ const tz=normalizeTimeZone(timeZone);
+ let start=event.start,end=event.end,startAt=event.start_at??event.startAt??null,endAt=event.end_at??event.endAt??null;
+ let startDate=formatDateValue(event.start_date??event.startDate),endDate=formatDateValue(event.end_date??event.endDate);
+ let allDay=Boolean(event.all_day??event.allDay),identity=event.id||event.uid;
  if(source.provider==='google'){
   identity=event.id;
   if(event.recurrence?.length)throw error('Google 반복 일정을 개별 날짜로 조회하지 못했습니다.',502);
-  const local=value=>{
-   const date=new Date(value);
-   if(!Number.isFinite(date.getTime()))return null;
-   return new Date(date.getTime()+9*3600000).toISOString().slice(0,16);
-  };
   allDay=Boolean(event.start?.date);
-  start=allDay?event.start.date+'T00:00':local(event.start?.dateTime);
-  end=allDay?event.end?.date+'T00:00':local(event.end?.dateTime);
+  if(allDay){
+   startDate=event.start.date;endDate=event.end?.date||event.start.date;
+   start=startDate+'T00:00';end=endDate+'T00:00';
+   startAt=null;endAt=null;
+  }else{
+   const sDate=new Date(event.start?.dateTime),eDate=new Date(event.end?.dateTime);
+   if(!Number.isFinite(sDate.getTime())||!Number.isFinite(eDate.getTime()))throw error('날짜가 올바르지 않은 일정이 있어 가져오기를 중단했습니다.',502);
+   startAt=sDate.toISOString();endAt=eDate.toISOString();
+   start=utcToZonedLocal(sDate,tz);end=utcToZonedLocal(eDate,tz);
+   startDate=null;endDate=null;
+  }
+ }else if(allDay){
+  startDate=startDate||(typeof start==='string'?start.slice(0,10):null);
+  endDate=endDate||(typeof end==='string'?end.slice(0,10):null);
+  start=startDate?`${startDate}T00:00`:start;
+  end=endDate?`${endDate}T00:00`:end;
+  startAt=null;endAt=null;
+ }else{
+  if(startAt&&endAt){
+   const sDate=new Date(startAt),eDate=new Date(endAt);
+   if(Number.isFinite(sDate.getTime())&&Number.isFinite(eDate.getTime())){
+    startAt=sDate.toISOString();endAt=eDate.toISOString();
+    start=utcToZonedLocal(sDate,tz);end=utcToZonedLocal(eDate,tz);
+   }
+  }else if(isValidLocalDateTime(start)&&isValidLocalDateTime(end)){
+   startAt=parseToUtcDate(start,tz).toISOString();
+   endAt=parseToUtcDate(end,tz).toISOString();
+  }
+  startDate=null;endDate=null;
  }
  if(!identity||!isValidLocalDateTime(start)||!isValidLocalDateTime(end)||end<=start)throw error('날짜가 올바르지 않은 일정이 있어 가져오기를 중단했습니다.',502);
  const title=String(event.summary??event.title??'').trim().slice(0,100)||'(제목 없음)';
@@ -33,9 +72,9 @@ export function normalizeMigrationEvent(event,source,userId){
  const notes=(source.provider==='google'&&event.location?description+'\n[장소] '+event.location:description).slice(0,2000);
  const category=String(event.category||({google:'Google',icloud:'iCloud',moa:'모아'}[source.provider])).slice(0,50);
  const color=EVENT_COLORS.includes(event.color)?event.color:source.color||'sage';
- return {title,start,end,allDay,notes,category,color,isTodo:Boolean(event.is_todo),completed:Boolean(event.completed),
+ return {title,start,end,startAt,endAt,startDate,endDate,allDay,notes,category,color,isTodo:Boolean(event.is_todo),completed:Boolean(event.completed),
   sourceId:source.id,sourceKey:digest([userId,source.id,identity,event.recurrenceId||'']),
-  fingerprint:migrationFingerprint({title,start,end,allDay})};
+  fingerprint:migrationFingerprint({title,start,end,startAt,endAt,startDate,endDate,allDay})};
 }
 export const migrationFingerprint=event=>digest([event.title.trim(),event.start,event.end,Boolean(event.allDay??event.all_day)]);
 export function planMigration(events,existing=[],copiedKeys=[],deduplicate=true){
@@ -111,9 +150,11 @@ export function createCalendarMigration({query,transaction,getGoogleToken,fetchF
   return target;
  }
  async function preview(userId,input){
-  const window=migrationWindow(input.from,input.to);
   if(typeof input.targetId!=='string'||!Array.isArray(input.sourceIds)||!input.sourceIds.length||input.sourceIds.length>100||new Set(input.sourceIds).size!==input.sourceIds.length)throw error('가져올 캘린더와 대상 캘린더를 선택해 주세요.');
   if(typeof input.deduplicate!=='boolean')throw error('중복 일정 처리 방법을 확인해 주세요.');
+  const tzRow=(await rows(`SELECT COALESCE(u.timezone, w.timezone, 'Asia/Seoul') AS tz FROM calendars c JOIN workspaces w ON w.id=c.workspace_id LEFT JOIN users u ON u.id=$2 WHERE c.id=$1`,[input.targetId,userId]))[0];
+  const tz=normalizeTimeZone(input.timezone||tzRow?.tz,DEFAULT_TIMEZONE);
+  const window=migrationWindow(input.from,input.to,tz);
   const available=await listSources(userId);
   if(!available.targets.some(t=>t.id===input.targetId))throw error('일정을 모을 캘린더에 편집 권한이 없습니다.',403);
   const sources=input.sourceIds.map(id=>available.sources.find(s=>s.id===id));
@@ -132,10 +173,10 @@ export function createCalendarMigration({query,transaction,getGoogleToken,fetchF
      const secret=decrypt(ec.encrypted_credentials,'icloud:'+userId);
      if(!secret)throw error('iCloud 앱 암호를 다시 연결해 주세요.');
      items=(await fetchICloud(ec.calendar_url,ec.account_email,secret,{timeMin:window.timeMin,timeMax:window.timeMax,expand:true})).flatMap(item=>item.events);
-    }else items=await rows(`SELECT e.* FROM events e JOIN members m ON m.calendar_id=e.calendar_id JOIN calendars c ON c.id=e.calendar_id WHERE e.calendar_id=$1 AND m.user_id=$2 AND c.status='ACTIVE' AND e.start<$3 AND e."end">$4`,[id,userId,window.end,window.start]);
+    }else items=await rows(`SELECT e.*, to_char(e.start_date, 'YYYY-MM-DD') AS start_date, to_char(e.end_date, 'YYYY-MM-DD') AS end_date FROM events e JOIN members m ON m.calendar_id=e.calendar_id JOIN calendars c ON c.id=e.calendar_id WHERE e.calendar_id=$1 AND m.user_id=$2 AND c.status='ACTIVE' AND ((e.all_day AND e.start_date<$3::date AND e.end_date>$4::date) OR (NOT e.all_day AND e.start_at<$5::timestamptz AND e.end_at>$6::timestamptz))`,[id,userId,window.toDateExclusive,window.fromDate,window.endUtc,window.startUtc]);
     let count=0;
     for(const item of items){
-     const event=normalizeMigrationEvent(item,source,userId);
+     const event=normalizeMigrationEvent(item,source,userId,tz);
      if(!event||event.start>=window.end||event.end<=window.start)continue;
      events.push(event);count++;
      if(events.length>MAX_EVENTS)throw error('일정이 너무 많습니다. 가져올 기간이나 캘린더 수를 줄여 주세요.');
@@ -147,11 +188,11 @@ export function createCalendarMigration({query,transaction,getGoogleToken,fetchF
    await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[userId]);
    const target=await lockTarget(client,userId,input.targetId);
    await validateSources(client,userId,sources,generation);
-   const existing=(await client.query('SELECT title,start,"end",all_day FROM events WHERE calendar_id=$1',[target.id])).rows;
+   const existing=(await client.query(`SELECT title,start,"end",start_at,end_at,to_char(start_date,'YYYY-MM-DD') AS start_date,to_char(end_date,'YYYY-MM-DD') AS end_date,all_day FROM events WHERE calendar_id=$1`,[target.id])).rows.map(r=>projectEventToTimeZone(r,tz));
    const keys=(await client.query('SELECT source_key FROM calendar_migration_copies WHERE target_calendar_id=$1',[target.id])).rows.map(r=>r.source_key);
    const plan=planMigration(events,existing,keys,input.deduplicate),previewId=randomUUID();
    await client.query('DELETE FROM calendar_migration_previews WHERE user_id=$1 AND (result IS NULL OR expires_at<now())',[userId]);
-   await client.query(`INSERT INTO calendar_migration_previews(id,user_id,target_calendar_id,payload,expires_at) VALUES($1,$2,$3,$4,now()+interval '30 minutes')`,[previewId,userId,target.id,JSON.stringify({events,sources,generation,deduplicate:input.deduplicate})]);
+   await client.query(`INSERT INTO calendar_migration_previews(id,user_id,target_calendar_id,payload,expires_at) VALUES($1,$2,$3,$4,now()+interval '30 minutes')`,[previewId,userId,target.id,JSON.stringify({events,sources,generation,deduplicate:input.deduplicate,timeZone:tz})]);
    return {previewId,targetName:target.name,total:events.length,imported:plan.rows.length,skipped:plan.skipped,counts};
   });
  }
@@ -164,14 +205,19 @@ export function createCalendarMigration({query,transaction,getGoogleToken,fetchF
    if(new Date(job.expires_at).getTime()<=Date.now())throw error('미리보기가 만료되었습니다. 다시 확인해 주세요.');
    const target=await lockTarget(client,userId,job.target_calendar_id);
    if(job.result)return job.result;
-   const {events,sources,generation,deduplicate}=job.payload;
+   const {events,sources,generation,deduplicate,timeZone}=job.payload;
+   const tz=normalizeTimeZone(timeZone,DEFAULT_TIMEZONE);
    await validateSources(client,userId,sources,generation);
-   const existing=(await client.query('SELECT title,start,"end",all_day FROM events WHERE calendar_id=$1',[target.id])).rows;
+   const existing=(await client.query(`SELECT title,start,"end",start_at,end_at,to_char(start_date,'YYYY-MM-DD') AS start_date,to_char(end_date,'YYYY-MM-DD') AS end_date,all_day FROM events WHERE calendar_id=$1`,[target.id])).rows.map(r=>projectEventToTimeZone(r,tz));
    const keys=(await client.query('SELECT source_key FROM calendar_migration_copies WHERE target_calendar_id=$1',[target.id])).rows.map(r=>r.source_key);
    const plan=planMigration(events,existing,keys,deduplicate);
    for(const event of plan.rows){
     const id=randomUUID();
-    await client.query(`INSERT INTO events(id,calendar_id,title,start,"end",color,notes,category,all_day,is_todo,completed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[id,target.id,event.title,event.start,event.end,event.color,event.notes,event.category,event.allDay,event.isTodo,event.completed]);
+    const startAt=event.allDay?null:(event.startAt||parseToUtcDate(event.start,tz).toISOString());
+    const endAt=event.allDay?null:(event.endAt||parseToUtcDate(event.end,tz).toISOString());
+    const startDate=event.allDay?(event.startDate||event.start.slice(0,10)):null;
+    const endDate=event.allDay?(event.endDate||event.end.slice(0,10)):null;
+    await client.query(`INSERT INTO events(id,calendar_id,title,start,"end",start_at,end_at,start_date,end_date,color,notes,category,all_day,is_todo,completed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,[id,target.id,event.title,event.allDay?`${startDate}T00:00`:startAt,event.allDay?`${endDate}T00:00`:endAt,startAt,endAt,startDate,endDate,event.color,event.notes,event.category,event.allDay,event.isTodo,event.completed]);
     await client.query('INSERT INTO calendar_migration_copies(target_calendar_id,source_key,local_event_id) VALUES($1,$2,$3)',[target.id,event.sourceKey,id]);
    }
    const result={ok:true,id:target.id,slug:target.slug,targetName:target.name,imported:plan.rows.length,skipped:plan.skipped,total:events.length};

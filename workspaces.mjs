@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { DEFAULT_TIMEZONE, isValidTimeZone } from './public/timezone.js';
 
 // Workspace (organization) layer. Calendar access still comes from members(owner/editor/viewer);
 // workspace roles decide who manages the workspace and who may create calendars in it.
@@ -13,7 +14,7 @@ const validName = name => typeof name === 'string' && name.trim().length > 0 && 
 
 export async function listWorkspaces({ all, userId }) {
   return all(
-    `SELECT w.id, w.name, w.kind, wm.role,
+    `SELECT w.id, w.name, w.kind, w.timezone, wm.role,
        (SELECT count(*)::int FROM workspace_members x WHERE x.workspace_id = w.id) AS member_count,
        (SELECT count(*)::int FROM calendars c WHERE c.workspace_id = w.id AND c.status = 'ACTIVE') AS calendar_count
      FROM workspace_members wm
@@ -29,25 +30,38 @@ export async function workspaceRole({ one, userId, workspaceId }) {
   return row?.role || null;
 }
 
-export async function createWorkspace({ transaction, userId, name }) {
+export async function createWorkspace({ transaction, userId, name, timezone }) {
   if (!validName(name)) throw httpError(400, '워크스페이스 이름은 1~80자로 입력해 주세요.');
+  const hasExplicitTz = timezone !== undefined && timezone !== null && timezone !== '';
+  let tz = DEFAULT_TIMEZONE;
+  if (hasExplicitTz) {
+    if (!isValidTimeZone(timezone)) throw httpError(400, '올바른 시간대를 선택해 주세요.');
+    tz = timezone;
+  }
   const id = 'ws_' + randomUUID();
   await transaction(async client => {
-    await client.query(
-      "INSERT INTO workspaces(id, name, kind, created_by) VALUES($1, $2, 'team', $3)",
-      [id, name.trim(), userId]
-    );
+    if (hasExplicitTz) {
+      await client.query(
+        "INSERT INTO workspaces(id, name, kind, timezone, created_by) VALUES($1, $2, 'team', $3, $4)",
+        [id, name.trim(), tz, userId]
+      );
+    } else {
+      await client.query(
+        "INSERT INTO workspaces(id, name, kind, created_by) VALUES($1, $2, 'team', $3)",
+        [id, name.trim(), userId]
+      );
+    }
     await client.query(
       "INSERT INTO workspace_members(workspace_id, user_id, role) VALUES($1, $2, 'admin')",
       [id, userId]
     );
   });
-  return { id, name: name.trim(), kind: 'team', role: 'admin' };
+  return { id, name: name.trim(), kind: 'team', timezone: tz, role: 'admin' };
 }
 
 export async function getWorkspace({ one, all, userId, workspaceId, now = Date.now() }) {
   const ws = await one(
-    `SELECT w.id, w.name, w.kind, wm.role
+    `SELECT w.id, w.name, w.kind, w.timezone, wm.role
      FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = $2
      WHERE w.id = $1`,
     workspaceId, userId
@@ -66,7 +80,7 @@ export async function getWorkspace({ one, all, userId, workspaceId, now = Date.n
       workspaceId, now
     )
     : [];
-  return { workspace: { id: ws.id, name: ws.name, kind: ws.kind }, role: ws.role, members, invites };
+  return { workspace: { id: ws.id, name: ws.name, kind: ws.kind, timezone: ws.timezone || DEFAULT_TIMEZONE }, role: ws.role, members, invites };
 }
 
 // Locks the workspace's membership rows and verifies the actor is an admin of a team workspace.
@@ -88,15 +102,28 @@ function requireTeam(ws) {
   if (ws.kind !== 'team') throw httpError(400, '개인 워크스페이스에는 멤버를 초대할 수 없습니다.');
 }
 
-export async function renameWorkspace({ transaction, actorId, workspaceId, name }) {
-  if (!validName(name)) throw httpError(400, '워크스페이스 이름은 1~80자로 입력해 주세요.');
+export async function updateWorkspace({ transaction, actorId, workspaceId, name, timezone }) {
+  const hasName = name !== undefined;
+  const hasTimezone = timezone !== undefined;
+  if (!hasName && !hasTimezone) throw httpError(400, '변경할 항목을 입력해 주세요.');
+  if (hasName && !validName(name)) throw httpError(400, '워크스페이스 이름은 1~80자로 입력해 주세요.');
+  if (hasTimezone && !isValidTimeZone(timezone)) throw httpError(400, '올바른 시간대를 선택해 주세요.');
   return transaction(async client => {
     const { ws, actor } = await lockAsAdmin(client, workspaceId, actorId);
     requireAdmin(actor);
-    requireTeam(ws);
-    await client.query('UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2', [name.trim(), workspaceId]);
-    return { ok: true };
+    if (hasName) requireTeam(ws);
+    const sets = [];
+    const params = [];
+    if (hasName) { params.push(name.trim()); sets.push(`name = $${params.length}`); }
+    if (hasTimezone) { params.push(timezone); sets.push(`timezone = $${params.length}`); }
+    params.push(workspaceId);
+    await client.query(`UPDATE workspaces SET ${sets.join(', ')}, updated_at = now() WHERE id = $${params.length}`, params);
+    return { ok: true, ...(hasName ? { name: name.trim() } : {}), ...(hasTimezone ? { timezone } : {}) };
   });
+}
+
+export async function renameWorkspace({ transaction, actorId, workspaceId, name }) {
+  return updateWorkspace({ transaction, actorId, workspaceId, name });
 }
 
 export async function createWorkspaceInvite({ transaction, actorId, workspaceId, role, now = Date.now() }) {

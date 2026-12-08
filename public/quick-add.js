@@ -10,25 +10,25 @@ function toDateKey(date) {
 
 function shiftDateKey(dateKey, offsetDays) {
   const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + offsetDays, 12, 0, 0);
-  return toDateKey(dt);
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return dt.toISOString().slice(0, 10);
 }
 
 function addMinutes(dateKey, hour, minute, addMin) {
   const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, m - 1, d, hour, minute + addMin, 0);
-  return `${toDateKey(dt)}T${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+  const dt = new Date(Date.UTC(y, m - 1, d, hour, minute + addMin, 0));
+  return dt.toISOString().slice(0, 16);
 }
 
-function nextWeekdayDate(baseDate, targetWeekday, forceNextWeek = false) {
-  const curDay = baseDate.getDay();
+function nextWeekdayDate(baseKey, targetWeekday, forceNextWeek = false) {
+  const curDay = new Date(`${baseKey}T00:00:00Z`).getUTCDay();
   let diff = targetWeekday - curDay;
   if (forceNextWeek) {
     diff = (7 - curDay) + targetWeekday;
   } else if (diff <= 0) {
     diff += 7;
   }
-  return shiftDateKey(toDateKey(baseDate), diff);
+  return shiftDateKey(baseKey, diff);
 }
 
 function normalizeHour(hour, meridiem) {
@@ -68,11 +68,12 @@ export function buildMapUrls(location) {
   };
 }
 
-export function parseQuickAddInput(rawInput, { baseDate = new Date(), defaultDate = null, locale = 'ko' } = {}) {
+export function parseQuickAddInput(rawInput, { baseDate = new Date(), baseDateKey = null, defaultDate = null, locale = 'ko' } = {}) {
   let text = String(rawInput || '').trim();
   if (!text) return null;
 
-  const baseKey = toDateKey(baseDate);
+  const baseKey = baseDateKey && /^\d{4}-\d{2}-\d{2}$/.test(baseDateKey) ? baseDateKey : toDateKey(baseDate);
+  const [baseYear, baseMonth] = baseKey.split('-').map(Number);
   let targetDate = defaultDate && /^\d{4}-\d{2}-\d{2}$/.test(defaultDate) ? defaultDate : baseKey;
   let explicitDateFound = false;
   let allDayRequested = false;
@@ -127,9 +128,9 @@ export function parseQuickAddInput(rawInput, { baseDate = new Date(), defaultDat
     if (koDateMatch) {
       const m = Number(koDateMatch[1]), d = Number(koDateMatch[2]);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        let y = baseDate.getFullYear();
+        let y = baseYear;
         const candidate = `${y}-${pad2(m)}-${pad2(d)}`;
-        if (candidate < baseKey && m < baseDate.getMonth() + 1) y += 1;
+        if (candidate < baseKey && m < baseMonth) y += 1;
         targetDate = `${y}-${pad2(m)}-${pad2(d)}`;
         explicitDateFound = true;
         text = text.replace(koDateMatch[0], ' ');
@@ -142,9 +143,9 @@ export function parseQuickAddInput(rawInput, { baseDate = new Date(), defaultDat
     if (slashMatch) {
       const m = Number(slashMatch[1]), d = Number(slashMatch[2]);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        let y = baseDate.getFullYear();
+        let y = baseYear;
         const candidate = `${y}-${pad2(m)}-${pad2(d)}`;
-        if (candidate < baseKey && m < baseDate.getMonth() + 1) y += 1;
+        if (candidate < baseKey && m < baseMonth) y += 1;
         targetDate = `${y}-${pad2(m)}-${pad2(d)}`;
         explicitDateFound = true;
         text = text.replace(slashMatch[0], ' ');
@@ -176,7 +177,7 @@ export function parseQuickAddInput(rawInput, { baseDate = new Date(), defaultDat
     if (koWeekMatch) {
       const forceNext = Boolean(koWeekMatch[1] && koWeekMatch[1].startsWith('다음'));
       const dayNum = KO_WEEKDAYS[koWeekMatch[2]];
-      targetDate = nextWeekdayDate(baseDate, dayNum, forceNext);
+      targetDate = nextWeekdayDate(baseKey, dayNum, forceNext);
       explicitDateFound = true;
       text = text.replace(koWeekMatch[0], ' ');
     }
@@ -187,7 +188,7 @@ export function parseQuickAddInput(rawInput, { baseDate = new Date(), defaultDat
     if (enWeekMatch) {
       const forceNext = Boolean(enWeekMatch[1]);
       const dayNum = EN_WEEKDAYS[enWeekMatch[2].toLowerCase()];
-      targetDate = nextWeekdayDate(baseDate, dayNum, forceNext);
+      targetDate = nextWeekdayDate(baseKey, dayNum, forceNext);
       explicitDateFound = true;
       text = text.replace(enWeekMatch[0], ' ');
     }

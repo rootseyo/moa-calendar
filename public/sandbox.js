@@ -1,4 +1,5 @@
-import { EVENT_COLORS, repeatEventRanges } from './event-utils.js?v=20261208-share-links-v1';
+import { EVENT_COLORS, repeatEventRanges, repeatUtcEventRanges } from './event-utils.js?v=20261208-tz-v1';
+import { DEFAULT_TIMEZONE, normalizeTimeZone, hasExplicitOffset } from './timezone.js?v=20261208-tz-v1';
 
 export const SANDBOX_CALENDAR_ID = 'sandbox-default';
 export const SANDBOX_STORAGE_KEY = 'moa_sandbox_state_v1';
@@ -250,9 +251,33 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
     if (/^\/api\/calendars\/[^/]+\/events$/.test(cleanPath) && method === 'POST') {
       const freq = data.repeat_frequency || (Number(data.repeat_weeks) > 1 ? 'weekly' : 'none');
       const count = Number(data.repeat_count || data.repeat_weeks || 1);
-      const ranges = freq && freq !== 'none' && count > 1
-        ? repeatEventRanges(data.start, data.end, { frequency: freq, calendarType: data.repeat_calendar_type || 'solar', count })
-        : [{ start: data.start, end: data.end }];
+      const isAllDay = Boolean(data.all_day);
+      const isUtcInput = !isAllDay && (Boolean(data.start_at) || hasExplicitOffset(data.start));
+      let ranges;
+      if (freq && freq !== 'none' && count > 1) {
+        if (isUtcInput) {
+          ranges = repeatUtcEventRanges({
+            startAt: data.start_at || data.start,
+            endAt: data.end_at || data.end,
+            allDay: false,
+            frequency: freq,
+            calendarType: data.repeat_calendar_type || 'solar',
+            count,
+            timeZone: normalizeTimeZone(data.timezone, DEFAULT_TIMEZONE),
+          });
+        } else {
+          ranges = repeatEventRanges(data.start, data.end, { frequency: freq, calendarType: data.repeat_calendar_type || 'solar', count });
+        }
+      } else {
+        ranges = [{
+          start: data.start,
+          end: data.end,
+          startAt: isAllDay ? null : (data.start_at || (hasExplicitOffset(data.start) ? data.start : null)),
+          endAt: isAllDay ? null : (data.end_at || (hasExplicitOffset(data.end) ? data.end : null)),
+          startDate: isAllDay ? (data.start_date || String(data.start || '').slice(0, 10)) : null,
+          endDate: isAllDay ? (data.end_date || String(data.end || '').slice(0, 10)) : null,
+        }];
+      }
       const created = [];
       for (const r of ranges) {
         const item = {
@@ -261,7 +286,11 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
           title: String(data.title || '').trim(),
           start: r.start,
           end: r.end,
-          all_day: Boolean(data.all_day),
+          start_at: r.startAt ?? null,
+          end_at: r.endAt ?? null,
+          start_date: r.startDate ?? (isAllDay ? String(r.start || '').slice(0, 10) : null),
+          end_date: r.endDate ?? (isAllDay ? String(r.end || '').slice(0, 10) : null),
+          all_day: isAllDay,
           color: EVENT_COLORS.includes(data.color) ? data.color : 'sage',
           category: String(data.category || '').trim(),
           location: String(data.location || '').trim().slice(0, 200),
@@ -289,12 +318,17 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
       const idx = state.events.findIndex(ev => ev.id === eventId);
       if (idx === -1) throw Object.assign(new Error('일정을 찾을 수 없습니다.'), { status: 404 });
       const prev = state.events[idx];
+      const isAllDay = data.all_day !== undefined ? Boolean(data.all_day) : prev.all_day;
       state.events[idx] = {
         ...prev,
         title: data.title !== undefined ? String(data.title).trim() : prev.title,
         start: data.start ?? prev.start,
         end: data.end ?? prev.end,
-        all_day: data.all_day !== undefined ? Boolean(data.all_day) : prev.all_day,
+        start_at: isAllDay ? null : (data.start_at !== undefined ? data.start_at : (hasExplicitOffset(data.start) ? data.start : prev.start_at ?? null)),
+        end_at: isAllDay ? null : (data.end_at !== undefined ? data.end_at : (hasExplicitOffset(data.end) ? data.end : prev.end_at ?? null)),
+        start_date: isAllDay ? (data.start_date || String(data.start ?? prev.start).slice(0, 10)) : null,
+        end_date: isAllDay ? (data.end_date || String(data.end ?? prev.end).slice(0, 10)) : null,
+        all_day: isAllDay,
         color: EVENT_COLORS.includes(data.color) ? data.color : prev.color,
         category: data.category !== undefined ? String(data.category).trim() : prev.category,
         location: data.location !== undefined ? String(data.location).trim().slice(0, 200) : (prev.location || ''),

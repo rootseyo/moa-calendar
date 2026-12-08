@@ -1,4 +1,13 @@
 // iCalendar (RFC 5545) parser and generator for Moa Calendar / iCloud CalDAV
+import {
+  DEFAULT_TIMEZONE,
+  isValidTimeZone,
+  normalizeTimeZone,
+  zonedLocalToUtc,
+  utcToZonedLocal,
+  parseToUtcDate,
+  formatDateValue,
+} from './public/timezone.js';
 
 export function escapeIcsText(str = '') {
   return String(str)
@@ -52,18 +61,21 @@ export function parseIcsDuration(durationStr) {
   return sign * ((((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
 }
 
-// Parse an iCal date or datetime string into KST local time "YYYY-MM-DDTHH:mm" and allDay flag
-export function parseIcsDate(value, params = {}) {
+// Parse an iCal date or datetime string into local time in `defaultTimeZone`, UTC ISO, and allDay flag.
+export function parseIcsDate(value, params = {}, defaultTimeZone = DEFAULT_TIMEZONE) {
+  const tz = normalizeTimeZone(defaultTimeZone);
   const isDate = params.VALUE?.toUpperCase() === 'DATE' || /^\d{8}$/.test(value.trim());
   const str = value.trim();
 
   if (isDate) {
     const m = str.match(/^(\d{4})(\d{2})(\d{2})/);
     if (!m) return null;
+    const rawDate = `${m[1]}-${m[2]}-${m[3]}`;
     return {
-      dateTimeStr: `${m[1]}-${m[2]}-${m[3]}T00:00`,
+      dateTimeStr: `${rawDate}T00:00`,
       allDay: true,
-      rawDate: `${m[1]}-${m[2]}-${m[3]}`,
+      rawDate,
+      utcIso: null,
     };
   }
 
@@ -71,60 +83,62 @@ export function parseIcsDate(value, params = {}) {
   const match = str.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?/i);
   if (!match) return null;
 
-  const [_, y, m, d, hh, mm, ss = '00', isUtc] = match;
+  const [, y, m, d, hh, mm, ss = '00', isUtc] = match;
 
   if (isUtc) {
-    // UTC -> Convert to KST (+9 hours)
     const ms = Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
-    const kst = new Date(ms + 9 * 3600 * 1000);
+    const utcDate = new Date(ms);
     return {
-      dateTimeStr: kst.toISOString().slice(0, 16),
+      dateTimeStr: utcToZonedLocal(utcDate, tz),
       allDay: false,
+      utcIso: utcDate.toISOString(),
     };
   }
 
+  const localStr = `${y}-${m}-${d}T${hh}:${mm}:${ss}`;
   const tzid = params.TZID?.replace(/^["']|["']$/g, '');
   if (tzid) {
     const tzLower = tzid.toLowerCase();
-    if (tzLower === 'asia/seoul' || tzLower === 'asia/tokyo' || tzLower === 'kst' || tzLower === 'jst') {
-      return {
-        dateTimeStr: `${y}-${m}-${d}T${hh}:${mm}`,
-        allDay: false,
-      };
-    }
-    // Attempt timezone conversion with Intl if available
+    const mappedTz = tzLower === 'kst' ? 'Asia/Seoul' : tzLower === 'jst' ? 'Asia/Tokyo' : tzid;
     try {
-      // Find UTC timestamp corresponding to local wall-clock in tzid
-      const guessUtc = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)));
-      const formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone: tzid,
-        year: 'numeric', month: 'numeric', day: 'numeric',
-        hour: 'numeric', minute: 'numeric', second: 'numeric',
-        hour12: false,
-      });
-      const parts = formatter.formatToParts(guessUtc);
-      const getP = type => Number(parts.find(p => p.type === type)?.value || 0);
-      const localMs = Date.UTC(getP('year'), getP('month') - 1, getP('day'), getP('hour') % 24, getP('minute'), getP('second'));
-      const offsetMs = guessUtc.getTime() - localMs;
-      const actualUtcMs = guessUtc.getTime() + offsetMs;
-      const kst = new Date(actualUtcMs + 9 * 3600 * 1000);
+      const utcDate = isValidTimeZone(mappedTz)
+        ? zonedLocalToUtc(localStr, mappedTz)
+        : (() => {
+          // Support legacy IANA aliases recognized by Intl even if non-canonical
+          new Intl.DateTimeFormat('en-US', { timeZone: mappedTz });
+          const wallAsUtc = Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
+          const fmt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: mappedTz,
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit',
+            hourCycle: 'h23',
+          });
+          const parts = fmt.formatToParts(new Date(wallAsUtc));
+          const getP = type => Number(parts.find(p => p.type === type)?.value || 0);
+          const localMs = Date.UTC(getP('year'), getP('month') - 1, getP('day'), getP('hour') % 24, getP('minute'), getP('second'));
+          return new Date(wallAsUtc + (wallAsUtc - localMs));
+        })();
       return {
-        dateTimeStr: kst.toISOString().slice(0, 16),
+        dateTimeStr: utcToZonedLocal(utcDate, tz),
         allDay: false,
+        utcIso: utcDate.toISOString(),
       };
     } catch {
-      // Fallback: treat as local wall-clock time
+      const fallbackUtc = zonedLocalToUtc(localStr, tz);
       return {
         dateTimeStr: `${y}-${m}-${d}T${hh}:${mm}`,
         allDay: false,
+        utcIso: fallbackUtc.toISOString(),
       };
     }
   }
 
-  // Floating time: treat as local time
+  // Floating time: treat as wall-clock in defaultTimeZone
+  const floatingUtc = zonedLocalToUtc(localStr, tz);
   return {
     dateTimeStr: `${y}-${m}-${d}T${hh}:${mm}`,
     allDay: false,
+    utcIso: floatingUtc.toISOString(),
   };
 }
 
@@ -145,7 +159,7 @@ function shiftMinuteString(dateTimeStr, minutes) {
 }
 
 // Parse raw .ics string into structured VEVENT objects
-export function parseIcs(icsText) {
+export function parseIcs(icsText, { defaultTimeZone = DEFAULT_TIMEZONE } = {}) {
   if (!icsText || typeof icsText !== 'string') return [];
 
   // 1. Unfold lines
@@ -168,7 +182,7 @@ export function parseIcs(icsText) {
 
     if (line === 'END:VEVENT') {
       if (inVEvent) {
-        const ev = processVEventProps(currentProps);
+        const ev = processVEventProps(currentProps, defaultTimeZone);
         if (ev) events.push(ev);
       }
       inVEvent = false;
@@ -183,7 +197,7 @@ export function parseIcs(icsText) {
   return events;
 }
 
-function processVEventProps(lines) {
+function processVEventProps(lines, defaultTimeZone = DEFAULT_TIMEZONE) {
   const propMap = new Map();
 
   for (const line of lines) {
@@ -225,24 +239,35 @@ function processVEventProps(lines) {
   const dtstartProp = getProp('DTSTART');
   if (!dtstartProp) return null;
 
-  const startParsed = parseIcsDate(dtstartProp.value, dtstartProp.params);
+  const startParsed = parseIcsDate(dtstartProp.value, dtstartProp.params, defaultTimeZone);
   if (!startParsed) return null;
 
-  let { dateTimeStr: start, allDay, rawDate: rawStartDate } = startParsed;
+  let { dateTimeStr: start, allDay, rawDate: rawStartDate, utcIso: startAt } = startParsed;
   let end = null;
+  let endAt = null;
+  let rawEndDate = null;
 
   const dtendProp = getProp('DTEND');
   const durationProp = getProp('DURATION');
 
   if (dtendProp) {
-    const endParsed = parseIcsDate(dtendProp.value, dtendProp.params);
-    if (endParsed) end = endParsed.dateTimeStr;
+    const endParsed = parseIcsDate(dtendProp.value, dtendProp.params, defaultTimeZone);
+    if (endParsed) {
+      end = endParsed.dateTimeStr;
+      endAt = endParsed.utcIso || null;
+      rawEndDate = endParsed.rawDate || null;
+    }
   } else if (durationProp) {
     const ms = parseIcsDuration(durationProp.value);
     if (ms > 0) {
       if (allDay) {
         const days = Math.max(1, Math.round(ms / (24 * 3600 * 1000)));
-        end = `${shiftDayString(rawStartDate || start.slice(0, 10), days)}T00:00`;
+        rawEndDate = shiftDayString(rawStartDate || start.slice(0, 10), days);
+        end = `${rawEndDate}T00:00`;
+      } else if (startAt) {
+        const endDate = new Date(Date.parse(startAt) + ms);
+        endAt = endDate.toISOString();
+        end = utcToZonedLocal(endDate, defaultTimeZone);
       } else {
         const mins = Math.max(1, Math.round(ms / (60 * 1000)));
         end = shiftMinuteString(start, mins);
@@ -251,11 +276,21 @@ function processVEventProps(lines) {
   }
 
   // Handle missing or invalid end time
-  if (!end || end <= start) {
-    if (allDay) {
-      end = `${shiftDayString(rawStartDate || start.slice(0, 10), 1)}T00:00`;
-    } else {
-      end = shiftMinuteString(start, 60);
+  if (allDay) {
+    const sDate = rawStartDate || start.slice(0, 10);
+    if (!rawEndDate && end) rawEndDate = end.slice(0, 10);
+    if (!rawEndDate || rawEndDate <= sDate) {
+      rawEndDate = shiftDayString(sDate, 1);
+    }
+    end = `${rawEndDate}T00:00`;
+    startAt = null;
+    endAt = null;
+  } else {
+    if (!startAt) startAt = zonedLocalToUtc(start, defaultTimeZone).toISOString();
+    if (!endAt || Date.parse(endAt) <= Date.parse(startAt)) {
+      const endDate = new Date(Date.parse(startAt) + 60 * 60 * 1000);
+      endAt = endDate.toISOString();
+      end = utcToZonedLocal(endDate, defaultTimeZone);
     }
   }
 
@@ -280,6 +315,10 @@ function processVEventProps(lines) {
     title,
     start,
     end,
+    startAt,
+    endAt,
+    startDate: allDay ? (rawStartDate || start.slice(0, 10)) : null,
+    endDate: allDay ? (rawEndDate || end.slice(0, 10)) : null,
     allDay,
     notes,
     location,
@@ -290,17 +329,33 @@ function processVEventProps(lines) {
   };
 }
 
+function toIcsUtcString(date) {
+  return date.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+}
+
+function resolveTimedUtcPair({ start, end, startAt, endAt, timeZone = DEFAULT_TIMEZONE }) {
+  const tz = normalizeTimeZone(timeZone);
+  const s = startAt ? parseToUtcDate(startAt, tz) : parseToUtcDate(start, tz);
+  const e = endAt ? parseToUtcDate(endAt, tz) : parseToUtcDate(end, tz);
+  return { startUtc: toIcsUtcString(s), endUtc: toIcsUtcString(e) };
+}
+
 // Format a DWM event into an RFC 5545 VCALENDAR / VEVENT string
 export function formatIcsEvent({
   uid,
   title,
   start,
   end,
+  startAt,
+  endAt,
+  startDate,
+  endDate,
   allDay = false,
   notes = '',
   location = '',
   sequence = 0,
   dtstamp,
+  timeZone = DEFAULT_TIMEZONE,
 }) {
   const stamp = dtstamp || new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   let domain = 'moa-calendar.local';
@@ -331,21 +386,15 @@ export function formatIcsEvent({
   }
 
   if (allDay) {
-    const sDate = start.slice(0, 10).replace(/-/g, '');
-    let eDate = end.slice(0, 10).replace(/-/g, '');
-    if (eDate <= sDate) {
-      eDate = shiftDayString(start.slice(0, 10), 1).replace(/-/g, '');
+    const sRaw = formatDateValue(startDate) || String(start).slice(0, 10);
+    let eRaw = formatDateValue(endDate) || String(end).slice(0, 10);
+    if (!eRaw || eRaw <= sRaw) {
+      eRaw = shiftDayString(sRaw, 1);
     }
-    lines.push(`DTSTART;VALUE=DATE:${sDate}`);
-    lines.push(`DTEND;VALUE=DATE:${eDate}`);
+    lines.push(`DTSTART;VALUE=DATE:${sRaw.replace(/-/g, '')}`);
+    lines.push(`DTEND;VALUE=DATE:${eRaw.replace(/-/g, '')}`);
   } else {
-    // Convert KST (UTC+9) start & end to UTC Z format
-    const startMs = Date.parse(`${start}:00+09:00`);
-    const endMs = Date.parse(`${end}:00+09:00`);
-
-    const startUtc = new Date(startMs).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
-    const endUtc = new Date(endMs).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
-
+    const { startUtc, endUtc } = resolveTimedUtcPair({ start, end, startAt, endAt, timeZone });
     lines.push(`DTSTART:${startUtc}`);
     lines.push(`DTEND:${endUtc}`);
   }
@@ -357,7 +406,8 @@ export function formatIcsEvent({
 }
 
 // Format multiple events into a single RFC 5545 VCALENDAR string (e.g. for shared schedule export)
-export function formatIcsCalendar({ name = '모아 캘린더', events = [], dtstamp } = {}) {
+export function formatIcsCalendar({ name = '모아 캘린더', events = [], dtstamp, timeZone = DEFAULT_TIMEZONE } = {}) {
+  const tz = normalizeTimeZone(timeZone);
   const stamp = dtstamp || new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   let domain = 'moa-calendar.local';
   try { if (process.env.APP_URL) domain = new URL(process.env.APP_URL).hostname || domain; } catch {}
@@ -369,17 +419,19 @@ export function formatIcsCalendar({ name = '모아 캘린더', events = [], dtst
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${escapeIcsText(name || '모아 캘린더')}`,
-    'X-WR-TIMEZONE:Asia/Seoul',
+    `X-WR-TIMEZONE:${tz}`,
   ];
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
-    if (!ev || !ev.start || !ev.end) continue;
+    const allDay = Boolean(ev?.all_day ?? ev?.allDay);
+    const hasAllDayRange = allDay && (ev?.start_date || ev?.startDate || ev?.start) && (ev?.end_date || ev?.endDate || ev?.end);
+    const hasTimedRange = !allDay && (ev?.start_at || ev?.startAt || ev?.start) && (ev?.end_at || ev?.endAt || ev?.end);
+    if (!ev || (!hasAllDayRange && !hasTimedRange)) continue;
     const cleanUid = ev.uid || ev.id ? `${String(ev.uid || ev.id).replace(/[^a-zA-Z0-9._@-]/g, '')}@${domain}` : `moa-${Date.now()}-${i}@${domain}`;
     const cleanTitle = escapeIcsText(ev.title || '(제목 없음)');
     const cleanNotes = escapeIcsText(ev.notes || '');
     const cleanLocation = escapeIcsText(ev.location || '');
-    const allDay = Boolean(ev.all_day ?? ev.allDay);
 
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${cleanUid}`);
@@ -392,24 +444,25 @@ export function formatIcsCalendar({ name = '모아 캘린더', events = [], dtst
     if (ev.category) lines.push(`CATEGORIES:${escapeIcsText(ev.category)}`);
 
     if (allDay) {
-      const sDate = String(ev.start).slice(0, 10).replace(/-/g, '');
-      let eDate = String(ev.end).slice(0, 10).replace(/-/g, '');
-      if (eDate <= sDate) {
-        eDate = shiftDayString(String(ev.start).slice(0, 10), 1).replace(/-/g, '');
+      const sRaw = formatDateValue(ev.start_date ?? ev.startDate) || String(ev.start).slice(0, 10);
+      let eRaw = formatDateValue(ev.end_date ?? ev.endDate) || String(ev.end).slice(0, 10);
+      if (!eRaw || eRaw <= sRaw) {
+        eRaw = shiftDayString(sRaw, 1);
       }
-      lines.push(`DTSTART;VALUE=DATE:${sDate}`);
-      lines.push(`DTEND;VALUE=DATE:${eDate}`);
+      lines.push(`DTSTART;VALUE=DATE:${sRaw.replace(/-/g, '')}`);
+      lines.push(`DTEND;VALUE=DATE:${eRaw.replace(/-/g, '')}`);
     } else {
-      const startStr = String(ev.start).slice(0, 16);
-      const endStr = String(ev.end).slice(0, 16);
-      const startMs = Date.parse(`${startStr}:00+09:00`);
-      const endMs = Date.parse(`${endStr}:00+09:00`);
-      if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
-        const startUtc = new Date(startMs).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
-        const endUtc = new Date(endMs).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+      try {
+        const { startUtc, endUtc } = resolveTimedUtcPair({
+          start: ev.start,
+          end: ev.end,
+          startAt: ev.start_at ?? ev.startAt,
+          endAt: ev.end_at ?? ev.endAt,
+          timeZone: tz,
+        });
         lines.push(`DTSTART:${startUtc}`);
         lines.push(`DTEND:${endUtc}`);
-      }
+      } catch {}
     }
     lines.push('END:VEVENT');
   }
