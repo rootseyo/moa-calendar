@@ -166,6 +166,48 @@ export async function completePasswordReset({ transaction, hash, hashPassword, t
   });
 }
 
+// Picks who inherits a calendar when its owner deletes their account.
+// Personal workspaces: another participant (prefer editor), as before.
+// Team workspaces: only workspace admins/members may own a calendar, so prefer a participant
+// who is one, then any workspace admin/member (who joins the calendar as owner). If the
+// leaver was the last non-guest in the workspace, the chosen participant becomes a member.
+async function chooseCalendarSuccessor(client, calendarId, userId) {
+  const ws = (await client.query(
+    'SELECT w.id, w.kind FROM calendars c JOIN workspaces w ON w.id = c.workspace_id WHERE c.id = $1',
+    [calendarId]
+  )).rows[0];
+  if (ws?.kind !== 'team') {
+    return (await client.query(
+      "SELECT user_id FROM members WHERE calendar_id = $1 AND user_id != $2 ORDER BY CASE role WHEN 'editor' THEN 0 ELSE 1 END, user_id LIMIT 1",
+      [calendarId, userId]
+    )).rows[0];
+  }
+  const participant = (await client.query(
+    `SELECT m.user_id, wm.role AS workspace_role FROM members m
+     LEFT JOIN workspace_members wm ON wm.workspace_id = $3 AND wm.user_id = m.user_id
+     WHERE m.calendar_id = $1 AND m.user_id != $2
+     ORDER BY CASE WHEN wm.role IN ('admin', 'member') THEN 0 ELSE 1 END,
+       CASE m.role WHEN 'owner' THEN 0 WHEN 'editor' THEN 1 ELSE 2 END, m.user_id
+     LIMIT 1`,
+    [calendarId, userId, ws.id]
+  )).rows[0];
+  if (participant && ['admin', 'member'].includes(participant.workspace_role)) return participant;
+  const colleague = (await client.query(
+    `SELECT user_id FROM workspace_members
+     WHERE workspace_id = $1 AND user_id != $2 AND role IN ('admin', 'member')
+     ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at, user_id LIMIT 1`,
+    [ws.id, userId]
+  )).rows[0];
+  if (colleague) return colleague;
+  if (!participant) return null;
+  await client.query(
+    `INSERT INTO workspace_members(workspace_id, user_id, role) VALUES($1, $2, 'member')
+     ON CONFLICT(workspace_id, user_id) DO UPDATE SET role = 'member' WHERE workspace_members.role = 'guest'`,
+    [ws.id, participant.user_id]
+  );
+  return participant;
+}
+
 export async function deleteUserAccount({ transaction, clients, broadcast, userId }) {
   const affectedCalendars = new Set();
 
@@ -176,16 +218,15 @@ export async function deleteUserAccount({ transaction, clients, broadcast, userI
     )).rows;
 
     for (const cal of ownedCalendars) {
-      // Find another member (prefer editor) to transfer ownership; if none, delete the calendar
-      const successor = (await client.query(
-        "SELECT user_id FROM members WHERE calendar_id = $1 AND user_id != $2 ORDER BY CASE role WHEN 'editor' THEN 0 ELSE 1 END, user_id LIMIT 1",
-        [cal.id, userId]
-      )).rows[0];
+      const successor = await chooseCalendarSuccessor(client, cal.id, userId);
 
       if (successor) {
         await client.query('UPDATE calendars SET owner = $1, updated_at = now() WHERE id = $2', [successor.user_id, cal.id]);
         await client.query('DELETE FROM members WHERE calendar_id = $1 AND user_id = $2', [cal.id, userId]);
-        await client.query("UPDATE members SET role = 'owner' WHERE calendar_id = $1 AND user_id = $2", [cal.id, successor.user_id]);
+        await client.query(
+          "INSERT INTO members(calendar_id, user_id, role) VALUES($1, $2, 'owner') ON CONFLICT(calendar_id, user_id) DO UPDATE SET role = 'owner'",
+          [cal.id, successor.user_id]
+        );
         affectedCalendars.add(cal.id);
       } else {
         await client.query('DELETE FROM calendars WHERE id = $1', [cal.id]);

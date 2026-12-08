@@ -6,6 +6,7 @@ import {
   listWorkspaces, createWorkspace, getWorkspace, renameWorkspace,
   createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite,
   updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor,
+  transferCalendarOwnership, joinCalendarWorkspaceAsGuest,
 } from '../workspaces.mjs';
 import { deleteUserAccount } from '../account-and-feeds.mjs';
 import { english, translateSource } from '../public/translations.js';
@@ -271,6 +272,73 @@ test('039 event assignees re-applies cleanly on databases that ran it as 037, an
     await pg.query(`INSERT INTO events(id, calendar_id, title, start, "end", color, assignee_id) VALUES('e1','shifts','오픈','2026-12-08T09:00','2026-12-08T13:00','sage','staff')`);
     await removeWorkspaceMember({ transaction, actorId: 'boss', workspaceId: team.id, targetUserId: 'staff' });
     assert.equal((await pg.query("SELECT assignee_id FROM events WHERE id = 'e1'")).rows[0].assignee_id, null);
+  } finally {
+    await pg.close();
+  }
+});
+
+test('043 adds team calendar owners who are outside the workspace as members, idempotently', async () => {
+  const { pg, all, transaction } = await setup({ until: '043' });
+  try {
+    await pg.query("INSERT INTO users(id, name) VALUES('boss','사장'),('stranger','외부 관리자'),('visitor','게스트 관리자'),('crew','팀원'),('solo','개인')");
+    const team = await createWorkspace({ transaction, userId: 'boss', name: 'Legacy' });
+    for (const [userId, role] of [['visitor', 'guest'], ['crew', 'member']]) {
+      const invite = await createWorkspaceInvite({ transaction, actorId: 'boss', workspaceId: team.id, role });
+      await acceptWorkspaceInvite({ transaction, userId, token: invite.token });
+    }
+    await pg.query(
+      "INSERT INTO calendars(id, name, owner, slug, workspace_id) VALUES('a','A','stranger','cal-a',$1),('b','B','visitor','cal-b',$1),('c','C','crew','cal-c',$1)",
+      [team.id]
+    );
+    await pg.query("INSERT INTO calendars(id, name, owner, slug) VALUES('p','P','solo','cal-p')");
+    await pg.query("INSERT INTO members VALUES('a','stranger','owner'),('b','visitor','owner'),('c','crew','owner'),('p','solo','owner'),('p','stranger','editor')");
+    const sql = readFileSync(new URL('043_team_calendar_owners_in_workspace.sql', dbDir), 'utf8');
+    await pg.exec(sql);
+    await pg.exec(sql);
+    const roles = await all('SELECT user_id, role FROM workspace_members WHERE workspace_id = $1 ORDER BY user_id', team.id);
+    assert.deepEqual(roles, [
+      { user_id: 'boss', role: 'admin' },
+      { user_id: 'crew', role: 'member' },
+      { user_id: 'stranger', role: 'member' },
+      { user_id: 'visitor', role: 'member' },
+    ]);
+    // Calendars stay where they were; personal workspaces are untouched.
+    assert.deepEqual((await all("SELECT id FROM calendars WHERE workspace_id = $1 ORDER BY id", team.id)).map(r => r.id), ['a', 'b', 'c']);
+    assert.deepEqual(await all("SELECT user_id FROM workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id WHERE w.personal_user_id = 'solo'"), [{ user_id: 'solo' }]);
+  } finally {
+    await pg.close();
+  }
+});
+
+test('team calendar ownership transfer and account deletion only hand calendars to workspace admins and members', async () => {
+  const { pg, one, all, transaction } = await setup();
+  try {
+    await pg.query("INSERT INTO users(id, name) VALUES('lead','리더'),('mate','동료'),('visitor','게스트'),('stranger','외부인')");
+    const team = await createWorkspace({ transaction, userId: 'lead', name: 'Ops' });
+    for (const [userId, role] of [['mate', 'member'], ['visitor', 'guest']]) {
+      const invite = await createWorkspaceInvite({ transaction, actorId: 'lead', workspaceId: team.id, role });
+      await acceptWorkspaceInvite({ transaction, userId, token: invite.token });
+    }
+    await pg.query("INSERT INTO calendars(id, name, owner, slug, workspace_id) VALUES('ops','운영','lead','ops',$1)", [team.id]);
+    await pg.query("INSERT INTO members VALUES('ops','lead','owner'),('ops','visitor','editor'),('ops','stranger','editor')");
+
+    await rejectsWith(transferCalendarOwnership({ transaction, actorId: 'lead', calendarId: 'ops', targetUserId: 'stranger' }), 409);
+    await rejectsWith(transferCalendarOwnership({ transaction, actorId: 'lead', calendarId: 'ops', targetUserId: 'visitor' }), 409);
+    await rejectsWith(transferCalendarOwnership({ transaction, actorId: 'visitor', calendarId: 'ops', targetUserId: 'lead' }), 403);
+    await rejectsWith(transferCalendarOwnership({ transaction, actorId: 'lead', calendarId: 'ops', targetUserId: 'mate' }), 404);
+
+    // The guest joining as calendar participant keeps the guest role.
+    await transaction(client => joinCalendarWorkspaceAsGuest({ client, calendarId: 'ops', userId: 'visitor' }));
+    await transaction(client => joinCalendarWorkspaceAsGuest({ client, calendarId: 'ops', userId: 'mate' }));
+    assert.equal((await one('SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2', team.id, 'mate')).role, 'member');
+
+    // Account deletion skips the guest and outsider and hands the calendar to a workspace member.
+    await updateWorkspaceMemberRole({ transaction, actorId: 'lead', workspaceId: team.id, targetUserId: 'mate', role: 'admin' });
+    await deleteUserAccount({ transaction, userId: 'lead' });
+    assert.deepEqual(await one("SELECT owner, workspace_id FROM calendars WHERE id = 'ops'"), { owner: 'mate', workspace_id: team.id });
+    assert.deepEqual(await all("SELECT user_id, role FROM members WHERE calendar_id = 'ops' ORDER BY user_id"), [
+      { user_id: 'mate', role: 'owner' }, { user_id: 'stranger', role: 'editor' }, { user_id: 'visitor', role: 'editor' },
+    ]);
   } finally {
     await pg.close();
   }

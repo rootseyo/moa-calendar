@@ -151,6 +151,14 @@ export async function updateWorkspaceMemberRole({ transaction, actorId, workspac
     if (target.role === 'admin' && role !== 'admin' && rows.filter(r => r.role === 'admin').length <= 1) {
       throw httpError(400, '워크스페이스에는 관리자가 한 명 이상 있어야 합니다.');
     }
+    if (role === 'guest' && target.role !== 'guest') {
+      const owned = (await client.query(
+        `SELECT 1 FROM members m JOIN calendars c ON c.id = m.calendar_id
+         WHERE c.workspace_id = $1 AND m.user_id = $2 AND m.role = 'owner' LIMIT 1`,
+        [workspaceId, targetUserId]
+      )).rows[0];
+      if (owned) throw httpError(409, '이 워크스페이스에서 관리 중인 캘린더가 있어 게스트로 바꿀 수 없습니다. 먼저 다른 사람을 캘린더 관리자로 지정해 주세요.');
+    }
     await client.query('UPDATE workspace_members SET role = $1 WHERE workspace_id = $2 AND user_id = $3', [role, workspaceId, targetUserId]);
     return { ok: true };
   });
@@ -205,6 +213,80 @@ export async function calendarWorkspaceFor({ client, userId, workspaceId }) {
   if (!row) throw httpError(403, '이 워크스페이스에 접근할 권한이 없습니다.');
   if (row.role === 'guest') throw httpError(403, '게스트는 워크스페이스에 캘린더를 만들 수 없습니다.');
   return workspaceId;
+}
+
+// In a team workspace only admins and members may own (administer) a calendar.
+// Guests cannot, and people outside the workspace must be invited to it first.
+// Personal workspaces keep the old rule: any calendar participant may become an administrator.
+
+// Returns null when userId may own calendarId, otherwise the reason ('outsider' | 'guest').
+// Locks the target's workspace membership so a concurrent role change or removal waits.
+export async function calendarOwnershipBlocker({ client, calendarId, userId }) {
+  const cal = (await client.query(
+    'SELECT w.id, w.kind FROM calendars c JOIN workspaces w ON w.id = c.workspace_id WHERE c.id = $1',
+    [calendarId]
+  )).rows[0];
+  if (!cal || cal.kind !== 'team') return null;
+  const row = (await client.query(
+    'SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE',
+    [cal.id, userId]
+  )).rows[0];
+  if (!row) return 'outsider';
+  if (row.role === 'guest') return 'guest';
+  return null;
+}
+
+export async function assertCanOwnCalendar({ client, calendarId, userId }) {
+  const blocker = await calendarOwnershipBlocker({ client, calendarId, userId });
+  if (blocker === 'outsider') throw httpError(409, '워크스페이스에 속하지 않은 사람은 캘린더 관리자가 될 수 없습니다. 먼저 워크스페이스에 멤버로 초대해 주세요.');
+  if (blocker === 'guest') throw httpError(409, '게스트는 캘린더 관리자가 될 수 없습니다. 워크스페이스 관리자에게 멤버로 바꿔 달라고 요청해 주세요.');
+}
+
+// Hands a calendar to another participant. A calendar has exactly one administrator
+// (members.calendar_one_owner), so the previous administrator stays on as an editor.
+// Personal-workspace calendars follow their administrator into the new owner's personal
+// workspace; team-workspace calendars stay put and require an eligible new owner.
+export async function transferCalendarOwnership({ transaction, actorId, calendarId, targetUserId }) {
+  if (typeof targetUserId !== 'string' || !targetUserId || targetUserId === actorId) {
+    throw httpError(400, '관리자로 지정할 참여자를 선택해 주세요.');
+  }
+  return transaction(async client => {
+    const actor = (await client.query(
+      'SELECT role FROM members WHERE calendar_id = $1 AND user_id = $2 FOR UPDATE',
+      [calendarId, actorId]
+    )).rows[0];
+    if (actor?.role !== 'owner') throw httpError(403, '관리자만 관리자를 지정할 수 있습니다.');
+    const target = (await client.query(
+      `SELECT m.role FROM members m JOIN users u ON u.id = m.user_id
+       WHERE m.calendar_id = $1 AND m.user_id = $2 AND u.status = 'ACTIVE' FOR UPDATE OF m`,
+      [calendarId, targetUserId]
+    )).rows[0];
+    if (!target) throw httpError(404, '참여자를 찾을 수 없습니다.');
+    if (target.role === 'owner') throw httpError(400, '이미 관리자인 참여자입니다.');
+    await assertCanOwnCalendar({ client, calendarId, userId: targetUserId });
+    await client.query("UPDATE members SET role = 'editor' WHERE calendar_id = $1 AND user_id = $2", [calendarId, actorId]);
+    await client.query("UPDATE members SET role = 'owner' WHERE calendar_id = $1 AND user_id = $2", [calendarId, targetUserId]);
+    await client.query(
+      `UPDATE calendars c SET owner = $2,
+         workspace_id = CASE WHEN w.kind = 'personal' THEN ensure_personal_workspace($2) ELSE c.workspace_id END,
+         updated_at = now()
+       FROM workspaces w WHERE w.id = c.workspace_id AND c.id = $1`,
+      [calendarId, targetUserId]
+    );
+    return { ok: true };
+  });
+}
+
+// Someone who joins a team calendar through a calendar invite becomes a workspace guest
+// so workspace admins can see and remove them. Existing workspace members keep their role.
+export async function joinCalendarWorkspaceAsGuest({ client, calendarId, userId }) {
+  await client.query(
+    `INSERT INTO workspace_members(workspace_id, user_id, role)
+     SELECT w.id, $2, 'guest' FROM calendars c JOIN workspaces w ON w.id = c.workspace_id
+     WHERE c.id = $1 AND w.kind = 'team'
+     ON CONFLICT DO NOTHING`,
+    [calendarId, userId]
+  );
 }
 
 // Called inside account deletion before the users row goes away: calendars handed to a

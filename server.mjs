@@ -37,7 +37,7 @@ import {
   syncTodoEventCard
 } from './messages-and-tasks.mjs';
 import { formatIcsCalendar } from './ical.mjs';
-import { listWorkspaces, createWorkspace, getWorkspace, renameWorkspace, createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite, updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor } from './workspaces.mjs';
+import { listWorkspaces, createWorkspace, getWorkspace, renameWorkspace, createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite, updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor, transferCalendarOwnership, joinCalendarWorkspaceAsGuest } from './workspaces.mjs';
 import {
   getVapidPublicKey,
   savePushSubscription,
@@ -74,6 +74,12 @@ function fail(status,message) { throw Object.assign(new Error(message),{status})
 async function member(ident,user) { const m=await one("SELECT c.id, c.name, m.role FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN users u ON u.id=m.user_id WHERE (c.id=$1 OR c.slug=$1) AND m.user_id=$2 AND c.status='ACTIVE' AND u.status='ACTIVE'",ident,user.id); if(!m) fail(403,'이 캘린더에 접근할 권한이 없습니다.'); return m; }
 function calendarMembers(id) {
  return all("SELECT u.id,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.calendar_id=$1 ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,u.name,u.id",id);
+}
+// For team calendars, only workspace admins/members can be made calendar administrators.
+// can_own=false with workspace_role null means outside the workspace, 'guest' means a guest.
+async function calendarOwnerEligibility(id) {
+ const rows=await all("SELECT m.user_id,w.kind,wm.role AS workspace_role FROM members m JOIN calendars c ON c.id=m.calendar_id JOIN workspaces w ON w.id=c.workspace_id LEFT JOIN workspace_members wm ON wm.workspace_id=w.id AND wm.user_id=m.user_id WHERE m.calendar_id=$1",id);
+ return {team:rows[0]?.kind==='team',byUser:new Map(rows.map(r=>[r.user_id,{workspace_role:r.workspace_role||null,can_own:r.kind!=='team'||r.workspace_role==='admin'||r.workspace_role==='member'}]))};
 }
 async function lockEventAssignee(client, calendarId, assigneeId) {
  if(assigneeId===null)return;
@@ -1392,6 +1398,7 @@ async function handleRequest(req,res){
   const removed=(await client.query('SELECT removed_at FROM removed_members WHERE calendar_id=$1 AND user_id=$2',[calendar.id,user.id])).rows[0];
   if(removed&&Number(invite.created_at)<=Number(removed.removed_at))fail(403,'참여가 해제된 캘린더입니다. 관리자에게 새 초대 링크를 요청해 주세요.');
   await client.query('INSERT INTO members VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[calendar.id,user.id,invite.role]);
+  await joinCalendarWorkspaceAsGuest({client,calendarId:calendar.id,userId:user.id});
   await client.query('DELETE FROM removed_members WHERE calendar_id=$1 AND user_id=$2',[calendar.id,user.id]);
   const signupId=randomUUID();
   await client.query('INSERT INTO invite_signups(id,invite_token,calendar_id,user_id,joined_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(invite_token,user_id) DO NOTHING',[signupId,t,calendar.id,user.id]);
@@ -1602,13 +1609,8 @@ async function handleRequest(req,res){
  if(kind==='administrator'&&req.method==='PUT'){
  if(role!=='owner')fail(403,'관리자만 관리자를 지정할 수 있습니다.');
  const b=await body(req);if(typeof b.user_id!=='string'||b.user_id===user.id)fail(400,'관리자로 지정할 참여자를 선택해 주세요.');
- await transaction(async client=>{
-  const target=(await client.query("SELECT m.user_id, m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.calendar_id=$1 AND m.user_id=$2 AND u.status='ACTIVE' FOR UPDATE OF m",[id,b.user_id])).rows[0];
-  if(!target)fail(404,'참여자를 찾을 수 없습니다.');
-  if(target.role==='owner')fail(400,'이미 관리자인 참여자입니다.');
-  await client.query("UPDATE members SET role='owner' WHERE calendar_id=$1 AND user_id=$2",[id,b.user_id]);
- });
- for(const c of clients.values())if(c.calendar===id&&c.user.id===b.user_id)c.role='owner';
+ await transferCalendarOwnership({transaction,actorId:user.id,calendarId:id,targetUserId:b.user_id});
+ for(const c of clients.values())if(c.calendar===id&&c.user.id===b.user_id)c.role='owner';else if(c.calendar===id&&c.user.id===user.id)c.role='editor';
  broadcast(id,'presence');broadcast(id,'calendar');broadcast(id,'members');return json({ok:true});
  }
  if(kind==='stream'&&req.method==='DELETE'){
@@ -1629,6 +1631,8 @@ async function handleRequest(req,res){
  const isGoogle=(await one("SELECT 1 FROM events WHERE calendar_id=$1 AND category='구글' LIMIT 1",id))!==undefined || Boolean(calendar?.name?.includes('Google') || calendar?.name?.includes('구글'));
  const isICloud=(await one("SELECT 1 FROM external_calendars WHERE calendar_id=$1 UNION SELECT 1 FROM events WHERE calendar_id=$1 AND category='iCloud' LIMIT 1",id).catch(()=>null))!==undefined || Boolean(calendar?.name?.includes('iCloud'));
  const members=await calendarMembers(id);
+ const eligibility=await calendarOwnerEligibility(id);
+ for(const person of members)Object.assign(person,eligibility.byUser.get(person.id)||{workspace_role:null,can_own:!eligibility.team});
  for(const person of members)person.sessions=[...clients.values()].filter(c=>c.calendar===id&&c.user.id===person.id).length;
  const invites=role==='owner'?await (async()=>{
   const inviteRows=await all('SELECT token AS id,role,expires,created_at,raw_token FROM invites WHERE calendar_id=$1 AND expires>$2 ORDER BY created_at DESC,token',id,Date.now());
@@ -1647,7 +1651,7 @@ async function handleRequest(req,res){
    signups:signupsByInvite.get(inv.id)||[]
   }));
  })():[];
- return json({calendar:{...calendar,is_google:Boolean(isGoogle),is_icloud:Boolean(isICloud)},role,members,invites});
+ return json({calendar:{...calendar,is_google:Boolean(isGoogle),is_icloud:Boolean(isICloud),in_team_workspace:eligibility.team},role,members,invites});
  }
  if(kind==='settings'&&req.method==='PUT'){
  if(role!=='owner')fail(403,'관리자만 캘린더를 수정할 수 있습니다.');const b=await body(req);

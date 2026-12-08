@@ -1,4 +1,4 @@
-import { japanese } from './japanese.js?v=20261207-todo-v1';
+import { japanese } from './japanese.js?v=20261208-owner-v1';
 export const assigneeCopy = {
  ko: {
   assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
@@ -949,7 +949,16 @@ Object.assign(english, {
  "개인 워크스페이스에서는 나갈 수 없습니다.": "You cannot leave your personal workspace.",
  "이 워크스페이스에서 관리 중인 캘린더가 있습니다. 먼저 다른 사람을 캘린더 관리자로 지정해 주세요.": "This person administers calendars in this workspace. Make someone else the calendar administrator first.",
  "게스트는 워크스페이스에 캘린더를 만들 수 없습니다.": "Guests cannot create calendars in a workspace.",
- "워크스페이스 캘린더": "Workspace calendars"
+ "워크스페이스 캘린더": "Workspace calendars",
+ "워크스페이스에 속하지 않은 사람은 캘린더 관리자가 될 수 없습니다. 먼저 워크스페이스에 멤버로 초대해 주세요.": "Only people in this workspace can administer its calendars. Invite this person to the workspace as a member first.",
+ "게스트는 캘린더 관리자가 될 수 없습니다. 워크스페이스 관리자에게 멤버로 바꿔 달라고 요청해 주세요.": "Guests cannot administer calendars. Ask a workspace administrator to make this person a member.",
+ "이 워크스페이스에서 관리 중인 캘린더가 있어 게스트로 바꿀 수 없습니다. 먼저 다른 사람을 캘린더 관리자로 지정해 주세요.": "This person administers calendars in this workspace and cannot become a guest. Make someone else the calendar administrator first.",
+ "팀 워크스페이스 캘린더는 워크스페이스 관리자나 멤버에게만 넘길 수 있어요. 다른 사람에게 넘기려면 먼저 워크스페이스에 멤버로 초대해 주세요.": "Team workspace calendars can only be handed to workspace administrators or members. To hand it to someone else, invite them to the workspace as a member first.",
+ "게스트는 캘린더 관리자가 될 수 없어요. 워크스페이스 관리자에게 멤버로 바꿔 달라고 요청해 주세요.": "Guests cannot administer calendars. Ask a workspace administrator to make this person a member.",
+ "관리자로 지정하려면 먼저 워크스페이스에 멤버로 초대해 주세요.": "To make this person administrator, invite them to the workspace as a member first.",
+ "워크스페이스 게스트": "Workspace guest",
+ "워크스페이스 밖": "Outside workspace",
+ "님에게 캘린더 관리자를 넘길까요? 나는 일정 편집 권한으로 바뀝니다.": ": hand over calendar administration? You will keep edit access."
 });
 const sourceOnly=[
  ['<label>제목<input','<label>Title<input'], ['<label>캘린더<select','<label>Calendar<select'],

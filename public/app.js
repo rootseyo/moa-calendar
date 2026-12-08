@@ -1,14 +1,14 @@
-import { createWiki } from './wiki.js?v=20261207-todo-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261207-todo-v1';
-import { english, assigneeCopy } from './translations.js?v=20261207-todo-v1';
+import { createWiki } from './wiki.js?v=20261208-owner-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261208-owner-v1';
+import { english, assigneeCopy } from './translations.js?v=20261208-owner-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261207-todo-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261208-owner-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261207-todo-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-owner-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261124-phase2-v1';
-import { createBoardAndInboxController } from './board-and-inbox.js?v=20261207-todo-v1';
+import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-owner-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
 const mobileCalendar=window.matchMedia('(max-width:600px)');
@@ -3750,7 +3750,9 @@ async function loadCalendarDetails(initialize=false){
      :(locale==='en'?'Calendar Administrator · You can change the name and color.':'캘린더 관리자 · 이름과 색상을 변경할 수 있어요.'))
    :`${data.role==='editor'?(locale==='en'?'Participating with edit access':'편집 권한으로 참여 중'):(locale==='en'?'Participating with view-only access':'보기 권한으로 참여 중')}`;
   $('#calendar-member-count').textContent=data.members.length;
-  $('#calendar-details-members').innerHTML=data.members.map(person=>`<div class="calendar-person-row"><span class="avatar">${esc(person.name.slice(0,1))}</span><div class="calendar-person-info"><strong>${esc(person.name)}${person.id===me.user.id?' <small>(나)</small>':''}</strong><span>${{owner:'관리자',editor:'일정 편집 가능',viewer:'일정 보기만'}[person.role]}${person.sessions?` · 접속 중 (${person.sessions}개 세션)`:''}</span></div>${owner&&person.role!=='owner'?`<button type="button" class="admin-transfer-action" data-transfer-member="${esc(person.id)}" data-person-name="${esc(person.name)}" aria-label="${esc(person.name)}님 관리자 지정">관리자 지정</button><button type="button" class="member-text-action" data-remove-member="${esc(person.id)}" data-person-name="${esc(person.name)}" aria-label="${esc(person.name)}님 내보내기">내보내기</button>`:''}</div>`).join('');
+  const transferNote=$('#calendar-transfer-note');
+  if(transferNote){transferNote.hidden=!(owner&&data.calendar.in_team_workspace&&data.members.some(person=>person.role!=='owner'&&person.can_own===false));}
+  $('#calendar-details-members').innerHTML=data.members.map(person=>`<div class="calendar-person-row"><span class="avatar">${esc(person.name.slice(0,1))}</span><div class="calendar-person-info"><strong>${esc(person.name)}${person.id===me.user.id?' <small>(나)</small>':''}</strong><span>${{owner:'관리자',editor:'일정 편집 가능',viewer:'일정 보기만'}[person.role]}${person.sessions?` · 접속 중 (${person.sessions}개 세션)`:''}</span></div>${owner&&person.role!=='owner'?`${person.can_own===false?`<small class="muted small admin-transfer-hint" title="${person.workspace_role==='guest'?'게스트는 캘린더 관리자가 될 수 없어요. 워크스페이스 관리자에게 멤버로 바꿔 달라고 요청해 주세요.':'관리자로 지정하려면 먼저 워크스페이스에 멤버로 초대해 주세요.'}">${person.workspace_role==='guest'?'워크스페이스 게스트':'워크스페이스 밖'}</small>`:`<button type="button" class="admin-transfer-action" data-transfer-member="${esc(person.id)}" data-person-name="${esc(person.name)}" aria-label="${esc(person.name)}님 관리자 지정">관리자 지정</button>`}<button type="button" class="member-text-action" data-remove-member="${esc(person.id)}" data-person-name="${esc(person.name)}" aria-label="${esc(person.name)}님 내보내기">내보내기</button>`:''}</div>`).join('');
   $('#calendar-details-invites-section').hidden=!owner;
   if(typeof loadCalendarIcalFeedUI==='function')loadCalendarIcalFeedUI(id,owner).catch(()=>{});
   $('#calendar-details-invites').innerHTML=data.invites.length?data.invites.map((invite,i)=>{
@@ -3797,7 +3799,7 @@ $('[data-settings-mount="calendar-details-dialog"]').addEventListener('click',as
  const button=e.target.closest('[data-remove-member],[data-cancel-invite],[data-transfer-member]');
  if(!button||button.disabled||managedCalendar?.role!=='owner')return;
  const removing=Boolean(button.dataset.removeMember), transfer=Boolean(button.dataset.transferMember), id=managedCalendar.id;
- if(!confirm(transfer?`${button.dataset.personName}님을 관리자로 지정할까요? 함께 캘린더를 관리하게 됩니다.`:removing?`${button.dataset.personName}님을 내보낼까요? 현재 접속도 종료됩니다.`:'이 초대 링크를 취소할까요?'))return;
+ if(!confirm(transfer?`${button.dataset.personName}님에게 캘린더 관리자를 넘길까요? 나는 일정 편집 권한으로 바뀝니다.`:removing?`${button.dataset.personName}님을 내보낼까요? 현재 접속도 종료됩니다.`:'이 초대 링크를 취소할까요?'))return;
  button.disabled=true;$('#calendar-details-error').textContent='';
  try{
   await api(transfer?`/api/calendars/${id}/administrator`:removing?`/api/calendars/${id}/members`:`/api/calendars/${id}/invites/${button.dataset.cancelInvite}`,transfer?'PUT':'DELETE',transfer?{user_id:button.dataset.transferMember}:removing?{user_id:button.dataset.removeMember}:{});
