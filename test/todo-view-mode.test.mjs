@@ -82,7 +82,7 @@ test('migrate applies view_mode and completed_at on a database that already reco
     assert.ok(await column('task_board_cards', 'completed_at'), 'task_board_cards.completed_at exists');
     assert.equal((await db.query("SELECT view_mode FROM users WHERE id='existing'")).rows[0].view_mode, 'calendar');
     const versions = (await db.query('SELECT version FROM schema_migrations WHERE version >= 37 ORDER BY version')).rows.map(r => r.version);
-    assert.deepEqual(versions, [37, 39, 40, 41, 42, 43]);
+    assert.deepEqual(versions, [37, 39, 40, 41, 42, 43, 44]);
 
     await runMigrations({exec: s => db.exec(s), query: (s, p) => db.query(s, p), log: () => {}});
   } finally {

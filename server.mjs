@@ -37,6 +37,7 @@ import {
   syncTodoEventCard
 } from './messages-and-tasks.mjs';
 import { formatIcsCalendar } from './ical.mjs';
+import { listShareLinks, createShareLink, updateShareLink, revokeShareLink, deleteShareLink, loadCustomerLink, recordLinkView, monthWindow, loadLinkEvents, loadIcsEvents, loadAssigneeNames, pickLanguage, renderCustomerSharePage, renderCustomerShareGone, renderEventsSection, shareLinkCsp, createShareStreamHub, setWorkspaceLogo, clearWorkspaceLogo, workspaceLogoInfo, todayIn } from './customer-shares.mjs';
 import { listWorkspaces, createWorkspace, getWorkspace, renameWorkspace, createWorkspaceInvite, revokeWorkspaceInvite, acceptWorkspaceInvite, updateWorkspaceMemberRole, removeWorkspaceMember, calendarWorkspaceFor, transferCalendarOwnership, joinCalendarWorkspaceAsGuest } from './workspaces.mjs';
 import {
   getVapidPublicKey,
@@ -61,7 +62,8 @@ const passwordAttempts=new Map();
 function passwordLimit(key){const now=Date.now(),entry=passwordAttempts.get(key);if(!entry||now-entry.since>15*60_000){passwordAttempts.set(key,{since:now,count:0});return false;}return entry.count>=8;}
 function recordPasswordAttempt(key){const now=Date.now(),entry=passwordAttempts.get(key);if(!entry||now-entry.since>15*60_000)passwordAttempts.set(key,{since:now,count:1});else entry.count++;if(passwordAttempts.size>5000)for(const [k,v] of passwordAttempts)if(now-v.since>15*60_000)passwordAttempts.delete(k);}
 function presence(id,viewer) { return [...clients.values()].filter(c=>c.calendar===id).map(c=>({id:c.id,name:c.user.name,joined:c.joined,is_current:c.session===viewer?.session,can_end:viewer?.role==='owner'&&c.session!==viewer.session})); }
-function broadcast(id,event='change') { for(const c of clients.values()) if(c.calendar===id) c.res.write(`event: ${event}\ndata: ${JSON.stringify(event==='presence'?presence(id,c):{})}\n\n`); }
+const shareStreams=createShareStreamHub();
+function broadcast(id,event='change') { for(const c of clients.values()) if(c.calendar===id) c.res.write(`event: ${event}\ndata: ${JSON.stringify(event==='presence'?presence(id,c):{})}\n\n`); if(event==='change')shareStreams.notify(id); }
 let calendarMoves;
 const syncEngine = createSyncEngine({
   hasPendingMove: id=>calendarMoves?.hasPending(id)??false,
@@ -233,7 +235,70 @@ async function loadShareWithEvents(shareToken){
  }
  return {share,isExpired:false,isRevoked:false,events};
 }
-async function body(req) { let s=''; for await(const c of req) {s+=c;if(s.length>16000)fail(413,'요청이 너무 큽니다.');} try{return JSON.parse(s||'{}');}catch{fail(400,'잘못된 요청입니다.');} }
+async function body(req,limit=16000) { let s=''; for await(const c of req) {s+=c;if(s.length>limit)fail(413,'요청이 너무 큽니다.');} try{return JSON.parse(s||'{}');}catch{fail(400,'잘못된 요청입니다.');} }
+// Public customer share links (/s/:token). Returns false when the token is not a customer link,
+// so the older per-user schedule shares keep handling it.
+async function serveCustomerLink({req,res,url,token:linkToken,part}){
+ const found=await loadCustomerLink({one,token:linkToken});
+ if(!found)return false;
+ const {link,status}=found;
+ const lang=pickLanguage({query:url.searchParams.get('lang'),cookie:req.headers.cookie||'',acceptLanguage:req.headers['accept-language']||''});
+ const head=req.method==='HEAD';
+ res.setHeader('X-Robots-Tag','noindex, nofollow');
+ res.setHeader('Content-Security-Policy',shareLinkCsp(status==='active'?link:null));
+ if(status!=='active'){
+  if(part===''){res.writeHead(410,{'Content-Type':'text/html; charset=utf-8'});res.end(head?undefined:renderCustomerShareGone({status,lang,origin}));}
+  else{res.writeHead(410,{'Content-Type':'text/plain; charset=utf-8'});res.end(head?undefined:'Gone');}
+  return true;
+ }
+ const today=todayIn();
+ if(part==='calendar.ics'){
+  const events=await loadIcsEvents({all,link,today});
+  const name=link.workspace_kind==='team'?`${link.workspace_name} · ${link.label}`:link.label;
+  res.writeHead(200,{'Content-Type':'text/calendar; charset=utf-8','Cache-Control':'private, max-age=300','Content-Disposition':'inline; filename="schedule.ics"'});
+  res.end(head?undefined:formatIcsCalendar({name,events}));
+  return true;
+ }
+ if(part==='logo'){
+  const logo=link.workspace_kind==='team'?await one('SELECT logo_data,logo_type FROM workspaces WHERE id=$1',link.workspace_id):null;
+  if(!logo?.logo_data){res.writeHead(404,{'Content-Type':'text/plain; charset=utf-8'});res.end(head?undefined:'Not found');return true;}
+  res.writeHead(200,{'Content-Type':logo.logo_type,'Cache-Control':'public, max-age=86400','Content-Security-Policy':"default-src 'none'; sandbox",'Content-Disposition':'inline'});
+  res.end(head?undefined:logo.logo_data);
+  return true;
+ }
+ if(part==='stream'){
+  if(head){res.writeHead(200,{'Content-Type':'text/event-stream'});res.end();return true;}
+  const streamId=shareStreams.add({linkId:link.id,calendarId:link.calendar_id,res});
+  if(!streamId){res.writeHead(429,{'Content-Type':'text/plain; charset=utf-8','Retry-After':'60'});res.end('Too many viewers');return true;}
+  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive','X-Accel-Buffering':'no'});
+  res.write('retry: 10000\n\n');
+  let checking=false,ticks=0;
+  const close=()=>{clearInterval(timer);shareStreams.remove(streamId);};
+  const timer=setInterval(async()=>{
+   if(checking)return;
+   if(++ticks%3){try{res.write(': heartbeat\n\n');}catch{}return;}
+   checking=true;
+   try{const again=await loadCustomerLink({one,token:linkToken});if(!again||again.status!=='active'){res.write('event: gone\ndata: {}\n\n');close();res.end();return;}res.write(': heartbeat\n\n');}
+   catch{close();res.end();}finally{checking=false;}
+  },20000);
+  timer.unref?.();
+  res.on('close',close);req.on('close',close);
+  return true;
+ }
+ const requested=url.searchParams.get('m');
+ const window=monthWindow(link,requested,today);
+ const [events,assigneeNames]=await Promise.all([loadLinkEvents({all,link,from:window.from,toExclusive:window.toExclusive}),loadAssigneeNames({all,link})]);
+ if(part==='events'){
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+  res.end(head?undefined:renderEventsSection({link,events,assigneeNames,window,lang}));
+  return true;
+ }
+ if(!head)recordLinkView({run,linkId:link.id}).catch(e=>console.warn('Share link view count failed:',e.message));
+ const langParam=['en','ko','ja'].includes(url.searchParams.get('lang'))?url.searchParams.get('lang'):'';
+ res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Vary':'Cookie, Accept-Language'});
+ res.end(head?undefined:renderCustomerSharePage({link,events,assigneeNames,window,lang,origin,langParam,explicitMonth:Boolean(requested)||window.month!==today.slice(0,7)}));
+ return true;
+}
 const validText = (v,max=100) => typeof v==='string' && v.trim().length>0 && v.length<=max;
 async function handleRequest(req,res){
  const url=new URL(req.url,origin), p=url.pathname;
@@ -323,6 +388,11 @@ async function handleRequest(req,res){
    'X-Robots-Tag': 'noindex, nofollow'
   });
   return res.end(req.method === 'HEAD' ? undefined : icsBody);
+ }
+ const customerRoute = p.match(/^\/(?:s|share)\/([a-zA-Z0-9_-]{16,64})(?:\/(calendar\.ics|events|stream|logo))?$/);
+ if (customerRoute && ['GET', 'HEAD'].includes(req.method)) {
+  const handled = await serveCustomerLink({ req, res, url, token: customerRoute[1], part: customerRoute[2] || '' });
+  if (handled) return;
  }
  const shareIcsRoute = p.match(/^\/(?:s|share)\/([a-zA-Z0-9_-]+)\/calendar\.ics$/);
  if (shareIcsRoute && ['GET', 'HEAD'].includes(req.method)) {
@@ -1362,10 +1432,18 @@ async function handleRequest(req,res){
  if(p==='/api/workspaces'&&req.method==='POST'){const b=await body(req);return json(await createWorkspace({transaction,userId:user.id,name:b.name}),201);}
  const workspaceInviteJoin=p.match(/^\/api\/workspace-invites\/([A-Za-z0-9_-]+)$/);
  if(workspaceInviteJoin&&req.method==='POST')return json(await acceptWorkspaceInvite({transaction,userId:user.id,token:workspaceInviteJoin[1]}));
- const workspaceRoute=p.match(/^\/api\/workspaces\/([\w-]+)(?:\/(members|invites)(?:\/([^/]{1,300}))?)?$/);
+ const workspaceRoute=p.match(/^\/api\/workspaces\/([\w-]+)(?:\/(members|invites|logo)(?:\/([^/]{1,300}))?)?$/);
  if(workspaceRoute){
   const [,workspaceId,section,rawTarget]=workspaceRoute;let targetId=rawTarget;if(rawTarget){try{targetId=decodeURIComponent(rawTarget);}catch{fail(400,'잘못된 요청입니다.');}}
-  if(!section&&req.method==='GET')return json(await getWorkspace({one,all,userId:user.id,workspaceId}));
+  if(!section&&req.method==='GET'){const data=await getWorkspace({one,all,userId:user.id,workspaceId});return json({...data,logo:await workspaceLogoInfo({one,workspaceId})});}
+  if(section==='logo'&&!targetId&&req.method==='GET'){
+   const logo=await one('SELECT w.logo_data,w.logo_type FROM workspaces w JOIN workspace_members wm ON wm.workspace_id=w.id AND wm.user_id=$2 WHERE w.id=$1',workspaceId,user.id);
+   if(!logo?.logo_data)fail(404,'로고가 없습니다.');
+   res.writeHead(200,{'Content-Type':logo.logo_type,'Cache-Control':'private, max-age=300','Content-Security-Policy':"default-src 'none'; sandbox",'Content-Disposition':'inline'});
+   return res.end(req.method==='HEAD'?undefined:logo.logo_data);
+  }
+  if(section==='logo'&&!targetId&&req.method==='PUT'){const b=await body(req,400000);return json(await setWorkspaceLogo({transaction,actorId:user.id,workspaceId,input:b}));}
+  if(section==='logo'&&!targetId&&req.method==='DELETE')return json(await clearWorkspaceLogo({transaction,actorId:user.id,workspaceId}));
   if(!section&&req.method==='PATCH'){const b=await body(req);return json(await renameWorkspace({transaction,actorId:user.id,workspaceId,name:b.name}));}
   if(section==='invites'&&!targetId&&req.method==='POST'){const b=await body(req);const invite=await createWorkspaceInvite({transaction,actorId:user.id,workspaceId,role:b.role});return json({...invite,url:`${origin}/invite/workspace/${invite.token}`},201);}
   if(section==='invites'&&targetId&&req.method==='DELETE')return json(await revokeWorkspaceInvite({transaction,actorId:user.id,workspaceId,inviteId:targetId}));
@@ -1373,7 +1451,7 @@ async function handleRequest(req,res){
   if(section==='members'&&targetId&&req.method==='DELETE'){const result=await removeWorkspaceMember({transaction,actorId:user.id,workspaceId,targetUserId:targetId});for(const [cid,c] of clients)if(c.user.id===targetId&&result.calendars.includes(c.calendar)){clients.delete(cid);c.res.write('event: access-revoked\ndata: {}\n\n');c.res.end();}for(const calendarId of result.calendars){broadcast(calendarId,'presence');broadcast(calendarId,'members');broadcast(calendarId);}return json({ok:true});}
   fail(404,'경로를 찾을 수 없습니다.');
  }
- if(p==='/api/calendars' && req.method==='GET')return json(await all("SELECT c.*,m.role,c.source_provider='google' AS is_google,(c.source_provider='icloud' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id)) AS is_icloud,(m.role='viewer' OR c.source_provider='google' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id AND (ec.is_read_only OR ec.sync_direction='read_only'))) AS read_only FROM calendars c JOIN members m ON m.calendar_id=c.id LEFT JOIN calendar_order o ON o.calendar_id=c.id AND o.user_id=m.user_id WHERE m.user_id=$1 AND c.status='ACTIVE' ORDER BY o.sort_order NULLS LAST,c.created_at,c.id",user.id));
+ if(p==='/api/calendars' && req.method==='GET')return json(await all("SELECT c.*,m.role,c.source_provider='google' AS is_google,(c.source_provider='icloud' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id)) AS is_icloud,(m.role='viewer' OR c.source_provider='google' OR EXISTS(SELECT 1 FROM external_calendars ec WHERE ec.calendar_id=c.id AND (ec.is_read_only OR ec.sync_direction='read_only'))) AS read_only,CASE WHEN w.kind='team' THEN wm.role='admin' OR (m.role IN ('owner','editor') AND wm.role='member') ELSE m.role IN ('owner','editor') END AS can_share_links FROM calendars c JOIN members m ON m.calendar_id=c.id JOIN workspaces w ON w.id=c.workspace_id LEFT JOIN workspace_members wm ON wm.workspace_id=w.id AND wm.user_id=m.user_id LEFT JOIN calendar_order o ON o.calendar_id=c.id AND o.user_id=m.user_id WHERE m.user_id=$1 AND c.status='ACTIVE' ORDER BY o.sort_order NULLS LAST,c.created_at,c.id",user.id));
  if(p==='/api/calendars/order'&&req.method==='PUT'){
   const b=await body(req),ids=b.calendarIds;
   if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length)fail(400,'캘린더 순서를 확인해 주세요.');
@@ -1499,6 +1577,17 @@ async function handleRequest(req,res){
    }
    return json({ok:true});
   }
+ const shareLinksRoute=p.match(/^\/api\/calendars\/([\w-]+)\/share-links(?:\/([\w-]+)(?:\/(revoke))?)?$/);
+ if(shareLinksRoute){
+  const [,ident,linkId,action]=shareLinksRoute;
+  const common={one,all,run,transaction,ident,userId:user.id,origin};
+  if(!linkId&&req.method==='GET')return json(await listShareLinks(common));
+  if(!linkId&&req.method==='POST'){const input=await body(req);return json(await createShareLink({...common,input}),201);}
+  if(linkId&&action==='revoke'&&req.method==='POST'){const link=await revokeShareLink({...common,linkId});shareStreams.closeLink(linkId);return json(link);}
+  if(linkId&&!action&&req.method==='PATCH'){const input=await body(req);const link=await updateShareLink({...common,linkId,input});shareStreams.closeLink(linkId);return json(link);}
+  if(linkId&&!action&&req.method==='DELETE'){const result=await deleteShareLink({...common,linkId});shareStreams.closeLink(linkId);return json(result);}
+  fail(404,'경로를 찾을 수 없습니다.');
+ }
  const route=p.match(/^\/api\/calendars\/([\w-]+)\/(events|monthly-items|stream|invites|details|settings|members|access|administrator|notes|month-notes|activities|polls|ical-feed|tasks|wiki-posts)(?:\/([\w-]+))?$/);
  if(!route)fail(404,'경로를 찾을 수 없습니다.');const [,ident,kind,eventId]=route;const m=await member(ident,user);const id=m.id,role=m.role;
  if(kind==='wiki-posts')return handleWikiPosts({req,res,url,calendarId:id,postId:eventId,user,all,transaction,body,json,fail,broadcast});

@@ -13,6 +13,7 @@ const assets = new Map([
  ['/wiki.js', 'text/javascript; charset=utf-8'],
  ['/board-and-inbox.js', 'text/javascript; charset=utf-8'],
  ['/assignee-lanes.js', 'text/javascript; charset=utf-8'],
+ ['/customer-share.js', 'text/javascript; charset=utf-8'],
  ['/assignee-lanes.css', 'text/css; charset=utf-8'],
  ['/event-utils.js', 'text/javascript; charset=utf-8'],
  ['/lunar.js', 'text/javascript; charset=utf-8'],
