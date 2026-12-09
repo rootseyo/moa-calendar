@@ -104,7 +104,7 @@
 }
 
 /* Popover Event Dialog (Mac Calendar Style) */
-dialog#event-dialog{position:fixed;margin:auto;border:1px solid #d4decb;border-radius:14px;padding:16px 20px 18px;width:350px;box-shadow:0 12px 36px rgba(40,59,51,0.2), 0 2px 8px rgba(0,0,0,0.06);background:#fff;z-index:100;inset:0}
+dialog#event-dialog{position:fixed;margin:auto;border:1px solid #d4decb;border-radius:14px;padding:16px 20px 18px;width:370px;box-shadow:0 12px 36px rgba(40,59,51,0.2), 0 2px 8px rgba(0,0,0,0.06);background:#fff;z-index:100;inset:0}
 dialog#event-dialog::backdrop{background:transparent;backdrop-filter:none}
 dialog#event-dialog .dialog-heading{margin-bottom:4px;display:flex;justify-content:flex-end;align-items:center}
 dialog#event-dialog .dialog-heading h2{display:none}
@@ -115,9 +115,13 @@ dialog#event-dialog label{font-size:12px;margin:10px 0 4px}
 dialog#event-dialog #event-calendar-select-label{margin-top:0}
 dialog#event-dialog label:first-of-type{margin-top:0}
 dialog#event-dialog input, dialog#event-dialog select, dialog#event-dialog textarea{padding:8px 10px;font-size:12px;border-radius:7px}
-dialog#event-dialog .dialog-actions{margin-top:14px}
-dialog#event-dialog .primary{padding:9px 15px;font-size:12px}
-dialog#event-dialog .danger{font-size:11px}
+dialog#event-dialog .dialog-actions{margin-top:14px;display:flex;align-items:stretch;justify-content:space-between;gap:8px;flex-wrap:nowrap}
+dialog#event-dialog .event-secondary-actions{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap;flex:0 0 auto}
+dialog#event-dialog .dialog-actions :is(.primary,.secondary,.danger){display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:8px 11px;font-size:12px;font-weight:600;line-height:1.2;border-radius:8px;white-space:nowrap;box-sizing:border-box}
+dialog#event-dialog .dialog-actions .danger{color:#b42318;background:#fef3f2;border:1px solid #fecdca;flex:0 0 auto}
+dialog#event-dialog .dialog-actions .secondary{flex:0 0 auto}
+dialog#event-dialog .dialog-actions>.primary{flex:1 1 auto;min-width:0;margin-left:auto}
+dialog#event-dialog .dialog-actions [hidden]{display:none}
 
 
 /* Native radios keep form submission, reset, and arrow-key selection intact. */
@@ -308,8 +312,10 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  dialog input,dialog select,dialog textarea,dialog#event-dialog input,dialog#event-dialog select,dialog#event-dialog textarea,dialog#event-dialog .event-date-row input{font-size:16px;min-height:46px;padding:11px 12px;border-radius:10px}
  .event-color-options{grid-template-columns:repeat(4,44px);justify-content:space-between;gap:8px}
  dialog#event-dialog label.event-color-option{margin:0}
- .dialog-actions,dialog#event-dialog .dialog-actions{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));padding:12px 0 calc(12px + env(safe-area-inset-bottom));margin-bottom:calc(-18px - env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--border);gap:12px;z-index:1}
+ .dialog-actions,dialog#event-dialog .dialog-actions{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));padding:12px 0 calc(12px + env(safe-area-inset-bottom));margin-bottom:calc(-18px - env(safe-area-inset-bottom));background:var(--surface);border-top:1px solid var(--border);gap:8px;z-index:1}
  dialog .primary,dialog .secondary,dialog#event-dialog .primary,dialog .danger{min-height:44px;font-size:14px;padding:11px 16px;border-radius:10px}
+ dialog#event-dialog .dialog-actions,dialog#event-dialog .event-secondary-actions{gap:6px;flex-wrap:nowrap}
+ dialog#event-dialog .dialog-actions :is(.primary,.secondary,.danger){min-height:44px;font-size:13px;padding:10px 10px;border-radius:10px}
  .dialog-actions>.primary{flex:1}
  .form-error{padding:10px 12px;border-radius:8px;background:#fff3ef;font-size:13px}
  #toast{bottom:calc(82px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 32px);padding:12px 16px;font-size:13px;line-height:1.5;text-align:center}
@@ -1755,6 +1761,8 @@ input,select,textarea{background:var(--surface);color:var(--text);border-color:v
 .quick-add-chip,.event-map-link{background:color-mix(in srgb,var(--green) 14%,var(--surface));color:var(--green);border-color:var(--border)}
 .login-panel{background:var(--surface);color:var(--text)}
 .primary{background:var(--green);color:var(--on-primary)}
+:root[data-theme="dark"] dialog#event-dialog .dialog-actions .danger{color:#fca5a5;background:rgba(239,68,68,.14);border-color:rgba(248,113,113,.35)}
+:root[data-theme="dark"] .form-error{background:rgba(239,68,68,.12);color:#fca5a5}
 :root[data-theme="dark"] .event-pill.sage{background:#1e3628;color:#b8ebc9}
 :root[data-theme="dark"] .event-pill.blue{background:#1b2c44;color:#b9d8ff}
 :root[data-theme="dark"] .event-pill.peach{background:#3a271b;color:#ffd2ad}

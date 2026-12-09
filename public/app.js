@@ -1,5 +1,5 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261208-tz-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261209-del-v1';
 import { english, assigneeCopy } from './translations.js?v=20261208-tz-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261208-tz-v1';
@@ -224,8 +224,10 @@ async function api(path,method='GET',data){
   throw Object.assign(new Error(tr('공유 기능과 설정은 로그인 후 바로 사용할 수 있어요!')),{status:403});
  }
  const r=await fetch(path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
- const b=await r.json();
- if(!r.ok){if(r.status===401&&!path.startsWith('/auth/email/')){connection?.close();location.reload();}throw Object.assign(new Error(b.error===assigneeCopy.ko.invalid?laneCopy.invalid:translateMessage(b.error||'요청에 실패했습니다.')),{status:r.status});}
+ const raw=await r.text();
+ let b={};
+ if(raw){try{b=JSON.parse(raw);}catch{if(r.ok)throw new Error(tr('요청에 실패했습니다.'));}}
+ if(!r.ok){if(r.status===401&&!path.startsWith('/auth/email/')){connection?.close();location.reload();}const fallback=r.status>=500?'요청 처리 중 오류가 발생했습니다.':'요청에 실패했습니다.';throw Object.assign(new Error(b.error===assigneeCopy.ko.invalid?laneCopy.invalid:translateMessage(b.error||fallback)),{status:r.status});}
  return b;
 }
 
@@ -3056,21 +3058,29 @@ async function copyAndPasteEvent(targetDate){
  }
 }
 
+let deletingEvent=false;
 async function deleteEventById(ev){
- if(!ev)return;
+ if(!ev||deletingEvent)return;
  const cal=calendars.find(c=>c.id===(ev.calendar_id||current?.id))||current;
  if(calendarIsReadOnly(cal)){
-  toast(translateMessage('읽기 전용 캘린더의 일정은 삭제할 수 없어요.'));
+  const msg=translateMessage('읽기 전용 캘린더의 일정은 삭제할 수 없어요.');
+  if($('#event-dialog').open){const errEl=$('#event-form .form-error');if(errEl){errEl.textContent=msg;errEl.scrollIntoView({block:'nearest'});}}
+  else toast(msg);
   return;
  }
  if(!confirm(translateMessage('이 일정을 삭제할까요?')))return;
  const targetCalId=ev.calendar_id||current.id;
+ const delBtn=$('#delete-event');
+ const errEl=$('#event-form .form-error');
+ if(errEl)errEl.textContent='';
+ deletingEvent=true;
+ if(delBtn)delBtn.disabled=true;
  try{
-  await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'DELETE',{version:ev.version,...(ev.series_id&&$('#event-series-scope')?.value==='future'?{series_scope:'future'}:{})});
+  const deletedSeriesFuture=Boolean(ev.series_id&&$('#event-series-scope')?.value==='future');
+  await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'DELETE',{version:ev.version,...(deletedSeriesFuture?{series_scope:'future'}:{})});
   if($('#event-dialog').open)$('#event-dialog').close();
   if(selectedEvent?.id===ev.id)selectedEvent=null;
   if(copiedEvent?.id===ev.id)copiedEvent=null;
-  const deletedSeriesFuture=Boolean(ev.series_id&&$('#event-series-scope')?.value==='future');
   await loadAllSelectedEvents();
   renderCalendar();
   // Undo re-creates the event (a "this and future" series delete can't be restored as one event, so no undo there)
@@ -3084,8 +3094,12 @@ async function deleteEventById(ev){
    }catch(err){toast(err.message);}
   }}});
  }catch(e){
-  toast(e.message);
-  if($('#event-dialog').open)$('#event-form .form-error').textContent=e.message;
+  const msg=e?.message||tr('일정을 삭제하지 못했습니다.');
+  toast(msg);
+  if($('#event-dialog').open&&errEl){errEl.textContent=msg;errEl.scrollIntoView({block:'nearest'});}
+ }finally{
+  deletingEvent=false;
+  if(delBtn)delBtn.disabled=false;
  }
 }
 
