@@ -338,7 +338,7 @@ export async function loadLinkEvents({ all, link, from, toExclusive, limit = MAX
   params.push(Math.max(1, Math.min(Number(limit) || MAX_EVENTS_PER_PAGE, MAX_ICS_EVENTS)));
   const rows = await all(
     `SELECT ${columns.join(', ')} FROM events e WHERE ${where.join(' AND ')}
-     ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $${pTz})), e.title, e.id
+     ORDER BY COALESCE(e.start_date, (e.start_at AT TIME ZONE $${pTz})::date), e.sort_order ASC NULLS LAST, COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $${pTz})), e.title, e.id
      LIMIT $${params.length}`,
     ...params
   );

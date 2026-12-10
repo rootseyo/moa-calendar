@@ -1,8 +1,8 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261209-del-v1';
-import { english, assigneeCopy } from './translations.js?v=20261208-tz-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261210-reorder-v1';
+import { english, assigneeCopy } from './translations.js?v=20261210-reorder-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime } from './event-utils.js?v=20261208-tz-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
@@ -1279,6 +1279,7 @@ async function loadAllSelectedEvents(){
  }));
  if(request!==eventLoadRequest)return;
  events=results.flatMap(result=>result.events);
+ if(selectedEvent)selectedEvent=events.find(e=>e.id===selectedEvent.id)||null;
  monthlyItems=results.flatMap(result=>result.monthly);
  monthlyLoadError=results.some(result=>result.monthlyError);monthlyLoading=false;
  scheduleBrowserReminders();
@@ -1454,7 +1455,7 @@ async function loadSettingsCalendars(){
  }catch(error){$('#calendar-management-error').textContent=error.message;}
 }
 
-function dayEvents(key){return events.filter(e=>e.start.slice(0,10)<=key&&e.end>`${key}T00:00`).sort((a,b)=>Number(Boolean(b.all_day))-Number(Boolean(a.all_day))||a.start.localeCompare(b.start));}
+function dayEvents(key){return events.filter(e=>e.start.slice(0,10)<=key&&e.end>`${key}T00:00`).sort(compareEventsBySortOrder);}
 function shiftDate(key,days){const d=new Date(`${key}T12:00:00`);d.setDate(d.getDate()+days);return dateKey(d);}
 
 function getEventRange(e){
@@ -1495,11 +1496,7 @@ function allocateWeekSlots(weekKeys,eventList=events){
   if(a.multiDay!==b.multiDay)return a.multiDay?-1:1;
   if(a.startCol!==b.startCol)return a.startCol-b.startCol;
   if(b.spanInWeek!==a.spanInWeek)return b.spanInWeek-a.spanInWeek;
-  const aAllDay=Number(Boolean(a.event.all_day));
-  const bAllDay=Number(Boolean(b.event.all_day));
-  if(aAllDay!==bAllDay)return bAllDay-aAllDay;
-  if(a.event.start!==b.event.start)return a.event.start.localeCompare(b.event.start);
-  return String(a.event.id).localeCompare(String(b.event.id));
+  return compareEventsBySortOrder(a.event,b.event);
  });
 
  const colSlots=Array.from({length:7},()=>[]);
@@ -2674,11 +2671,11 @@ function renderEventPill(e,isMonthView=false,monthKey='',meta={}){
   const startTimeKo=e.all_day?'':formatKoreanTime(e.start);
   const showTitle=monthKey===startKey||!multiDay||col===0;
   const showTime=(monthKey===startKey)&&Boolean(startTimeKo);
-  return `<button draggable="true" class="event-pill ${eventColor}${segmentClass} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-label="${esc(e.title)}" title="${esc(e.title)}${startTimeKo?` (${startTimeKo})`:''}">
+  return `<button draggable="true" class="event-pill ${eventColor}${segmentClass} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" aria-label="${esc(e.title)}" title="${esc(e.title)}${startTimeKo?` (${startTimeKo})`:''}">
    ${showTitle?`${renderTodoCheck(e)}<span class="event-title">${esc(e.title)}</span>${showTime?`<small class="event-pill-time">${startTimeKo}</small>`:''}`:''}
   </button>`;
  }
- return `<button draggable="true" class="event-pill ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-label="${esc(e.title)}" title="${esc(e.title)}${e.category?` [${esc(e.category)}]`:''}">
+ return `<button draggable="true" class="event-pill ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" aria-label="${esc(e.title)}" title="${esc(e.title)}${e.category?` [${esc(e.category)}]`:''}">
   ${e.category?`<span class="category-badge">${esc(e.category)}</span>`:''}
   ${renderTodoCheck(e)}<span class="event-title">${esc(e.title)}</span>
   <small>${e.all_day?'하루 종일':(e.end&&e.end.slice(11)!==e.start.slice(11)?`${e.start.slice(11)}~${e.end.slice(11)}`:e.start.slice(11))}</small>
@@ -2697,18 +2694,20 @@ function renderDayEventCard(e,compact=false,spanInfo={isStart:true,isEnd:true,ho
  const hourStr=String(hour).padStart(2,'0');
 
  if(compact){
-  return `<button type="button" class="day-event-card compact-event-card ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" title="${esc(e.title)}" aria-label="${esc(e.title)}">
+  const reorderable=canReorderEvent(e);
+  return `<button type="button" class="day-event-card compact-event-card ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" title="${esc(e.title)}" aria-label="${esc(e.title)}">
    <div class="day-event-info ${e.is_todo?'todo-day-info':''}">
     ${e.category?`<span class="agenda-category">${esc(e.category)}</span>`:''}
     ${renderTodoCheck(e)}<strong>${esc(e.title)}</strong>
     ${e.is_todo?(e.all_day?'':`<small class="todo-inline-time">${formatKoreanTime(e.start)}</small>`):`<small>${e.start.slice(11)} ~ ${e.end.slice(11)}</small>`}
    </div>
    ${e.notes?`<small class="muted">${esc(e.notes)}</small>`:''}
+   ${reorderable?`<div class="compact-reorder-controls"><span role="button" tabindex="0" class="compact-reorder-btn" data-reorder-move="up" data-reorder-event="${e.id}" aria-label="위로 이동">↑</span><span role="button" tabindex="0" class="compact-reorder-btn" data-reorder-move="down" data-reorder-event="${e.id}" aria-label="아래로 이동">↓</span></div>`:''}
   </button>`;
  }
 
  if(!isStart){
-  return `<div draggable="false" class="day-event-card ${spanClass} ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" title="${esc(e.title)} (${e.start.slice(11)} ~ ${e.end.slice(11)})" aria-label="${esc(e.title)}">
+  return `<div draggable="false" class="day-event-card ${spanClass} ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" title="${esc(e.title)} (${e.start.slice(11)} ~ ${e.end.slice(11)})" aria-label="${esc(e.title)}">
    <div class="day-event-info">
     <span class="event-span-indicator" aria-hidden="true">↳</span>
     <strong>${esc(e.title)}</strong>
@@ -2718,7 +2717,7 @@ function renderDayEventCard(e,compact=false,spanInfo={isStart:true,isEnd:true,ho
   </div>`;
  }
 
- return `<div draggable="true" class="day-event-card ${spanClass} ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" title="${esc(e.title)}" aria-label="${esc(e.title)}">
+ return `<div draggable="true" class="day-event-card ${spanClass} ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" title="${esc(e.title)}" aria-label="${esc(e.title)}">
   <div class="day-event-info ${e.is_todo?'todo-day-info':''}">
    ${e.category?`<span class="agenda-category">${esc(e.category)}</span>`:''}
    ${renderTodoCheck(e)}<strong>${esc(e.title)}</strong>
@@ -2727,6 +2726,109 @@ function renderDayEventCard(e,compact=false,spanInfo={isStart:true,isEnd:true,ho
   ${e.notes?`<small class="muted">${esc(e.notes)}</small>`:''}
   ${isEnd?`<div class="event-resize-handle" data-resize-event="${e.id}" title="드래그하여 일정 종료 시간 조정"></div>`:''}
  </div>`;
+}
+
+function setSelectedEvent(evObj){
+ selectedEvent=evObj||null;
+ document.querySelectorAll('[data-event]').forEach(n=>{
+  const match=Boolean(selectedEvent&&n.dataset.event===selectedEvent.id);
+  n.classList.toggle('selected-event',match);
+  n.setAttribute('aria-selected',match?'true':'false');
+ });
+}
+
+function canReorderEvent(ev){
+ if(!ev||ev.sync_pending)return false;
+ if(typeof calendars==='undefined'||typeof calendarIsReadOnly!=='function')return false;
+ const cal=calendars.find(c=>c.id===(ev.calendar_id||current?.id));
+ return Boolean(cal&&!calendarIsReadOnly(cal));
+}
+
+function clearReorderDropIndicators(){
+ document.querySelectorAll('.reorder-drop-before,.reorder-drop-after').forEach(n=>{
+  n.classList.remove('reorder-drop-before','reorder-drop-after');
+  delete n.dataset.reorderPos;
+ });
+}
+
+function getReorderContext(draggedEv,targetEv,targetEl){
+ if(!draggedEv||!targetEv||draggedEv.id===targetEv.id)return null;
+ if(!canReorderEvent(draggedEv)||!canReorderEvent(targetEv))return null;
+ const calId=draggedEv.calendar_id||current?.id;
+ if(!calId||calId!==(targetEv.calendar_id||current?.id))return null;
+ const inAllDayLane=Boolean(targetEl?.closest('.day-all-day-lane'));
+ const slotEl=targetEl?.closest('[data-slot-hour]');
+ const dropDate=targetEl?.closest('[data-drop-date]')?.dataset.dropDate||(targetEv.start||'').slice(0,10);
+ const dragDate=(draggedEv.start||'').slice(0,10);
+ const targetDate=(targetEv.start||'').slice(0,10);
+ if(inAllDayLane){
+  if(!draggedEv.all_day||!targetEv.all_day||dragDate!==targetDate)return null;
+  return {calId,dateKey:dropDate,scope:'all_day',slotHour:null};
+ }
+ if(slotEl){
+  if(draggedEv.all_day||targetEv.all_day)return null;
+  const slotHour=parseInt(slotEl.dataset.slotHour,10);
+  const sameSlot=Number.isInteger(slotHour)&&Boolean(slotEl.querySelector(`[data-event="${draggedEv.id}"]`));
+  if(!sameSlot)return null;
+  return {calId,dateKey:dropDate,scope:'hour',slotHour};
+ }
+ if(dragDate!==targetDate)return null;
+ return {calId,dateKey:targetDate,scope:'day',slotHour:null};
+}
+
+function getReorderSiblingIds(calId,dateKeyStr,scope='day',slotHour=null){
+ const items=dayEvents(dateKeyStr).filter(e=>(e.calendar_id||current?.id)===calId&&canReorderEvent(e));
+ if(scope==='all_day')return items.filter(e=>Boolean(e.all_day)).map(e=>e.id);
+ if(scope==='hour'&&Number.isInteger(slotHour)){
+  return items.filter(e=>{
+   if(e.all_day)return false;
+   const eStartDate=e.start.slice(0,10),eEndDate=e.end.slice(0,10);
+   const startH=parseInt(e.start.slice(11,13),10),startM=parseInt(e.start.slice(14,16),10)||0;
+   let endH=parseInt(e.end.slice(11,13),10),endM=parseInt(e.end.slice(14,16),10)||0;
+   if(isNaN(endH))endH=startH+1;
+   const startMin=eStartDate<dateKeyStr?0:startH*60+startM;
+   let endMin=eEndDate>dateKeyStr?1440:endH*60+endM;
+   if(endMin<=startMin)endMin=startMin+60;
+   return startMin<(slotHour+1)*60&&endMin>slotHour*60;
+  }).map(e=>e.id);
+ }
+ return items.map(e=>e.id);
+}
+
+async function saveEventReorder(calId,orderedIds){
+ if(!calId||!Array.isArray(orderedIds)||orderedIds.length<2)return;
+ const prevOrder=new Map();
+ orderedIds.forEach((id,idx)=>{
+  const ev=events.find(item=>item.id===id);
+  if(ev){
+   prevOrder.set(id,ev.sort_order??null);
+   ev.sort_order=idx;
+  }
+ });
+ renderCalendar();
+ if(sandboxMode)return;
+ try{
+  await api(`/api/calendars/${calId}/events/reorder`,'PUT',{eventIds:orderedIds});
+ }catch(err){
+  prevOrder.forEach((val,id)=>{
+   const ev=events.find(item=>item.id===id);
+   if(ev)ev.sort_order=val;
+  });
+  renderCalendar();
+  toast(err.message||'일정 순서를 변경하지 못했어요.');
+  loadAllSelectedEvents().then(()=>renderCalendar()).catch(()=>{});
+ }
+}
+
+async function moveSelectedEventOrder(evObj,delta){
+ if(!canReorderEvent(evObj))return;
+ const calId=evObj.calendar_id||current?.id;
+ const dateKeyStr=(evObj.start||'').slice(0,10)||selected;
+ const scope=(viewMode==='day'&&!mobileCalendar.matches&&evObj.all_day)?'all_day':'day';
+ const siblingIds=getReorderSiblingIds(calId,dateKeyStr,scope,null);
+ const nextIds=moveEventIdByStep(siblingIds,evObj.id,delta);
+ if(!nextIds)return;
+ await saveEventReorder(calId,nextIds);
 }
 
 function attachEventInteractions(){
@@ -2747,6 +2849,7 @@ function attachEventInteractions(){
  document.querySelectorAll('[data-date-cell]').forEach(cell=>{
   cell.onclick=e=>{
    if(e.target.closest('[data-event],[data-date],[data-weather-date]'))return;
+   if(selectedEvent)setSelectedEvent(null);
    selectDate(cell.dataset.dateCell);
   };
   cell.ondblclick=e=>{
@@ -2876,36 +2979,86 @@ function attachEventInteractions(){
   cb.onclick=e=>toggleEventCompleted(cb.dataset.todoCheck, e);
  });
 
- // Event selection, double click edit, drag & drop move
+ // Mobile compact reorder buttons
+ document.querySelectorAll('[data-reorder-move]').forEach(btn=>{
+  const trigger=e=>{
+   e.stopPropagation();
+   e.preventDefault();
+   const evObj=events.find(ev=>ev.id===btn.dataset.reorderEvent);
+   if(!evObj)return;
+   moveSelectedEventOrder(evObj,btn.dataset.reorderMove==='up'?-1:1);
+  };
+  btn.onclick=trigger;
+  btn.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')trigger(e);};
+ });
+
+ // Event selection (1st click selects, 2nd click on selected opens details), drag & drop reorder/move
  document.querySelectorAll('[data-event]').forEach(el=>{
   const evId=el.dataset.event;
   const evObj=events.find(e=>e.id===evId);
   if(!evObj)return;
 
   el.onclick=e=>{
-   if(e.target.closest('[data-todo-check]'))return;
+   if(e.target.closest('[data-todo-check],[data-reorder-move]'))return;
    e.stopPropagation();
-   selectedEvent=evObj;
-   document.querySelectorAll('.selected-event').forEach(n=>n.classList.remove('selected-event'));
-   document.querySelectorAll(`[data-event="${evId}"]`).forEach(n=>n.classList.add('selected-event'));
-   // One click opens the event everywhere (desktop used to need a double-click). It stays selected for Delete / copy-paste.
-   openEvent(evObj);
+   const alreadySelected=selectedEvent?.id===evObj.id;
+   setSelectedEvent(evObj);
+   if(alreadySelected){
+    openEvent(evObj);
+   }
   };
 
   // Drag and drop setup
   el.ondragstart=e=>{
    if(resizingEvent){e.preventDefault();return;}
-   if(calendarIsReadOnly(calendars.find(c=>c.id===(evObj.calendar_id||current?.id)))||evObj.sync_pending){e.preventDefault();return;}
+   if(!canReorderEvent(evObj)){e.preventDefault();return;}
    dragEvent=evObj;
-   selectedEvent=evObj;
+   setSelectedEvent(evObj);
    el.classList.add('dragging');
    e.dataTransfer.effectAllowed='move';
    e.dataTransfer.setData('text/plain',evObj.id);
   };
 
+  el.ondragover=e=>{
+   if(!dragEvent)return;
+   const ctx=getReorderContext(dragEvent,evObj,el);
+   if(!ctx)return;
+   e.preventDefault();
+   e.stopPropagation();
+   e.dataTransfer.dropEffect='move';
+   const rect=el.getBoundingClientRect();
+   const pos=e.clientY<rect.top+rect.height/2?'before':'after';
+   clearReorderDropIndicators();
+   document.querySelectorAll('.drag-over').forEach(n=>n.classList.remove('drag-over'));
+   el.classList.add(pos==='before'?'reorder-drop-before':'reorder-drop-after');
+   el.dataset.reorderPos=pos;
+  };
+
+  el.ondragleave=()=>{
+   el.classList.remove('reorder-drop-before','reorder-drop-after');
+   delete el.dataset.reorderPos;
+  };
+
+  el.ondrop=async e=>{
+   if(!dragEvent)return;
+   const ctx=getReorderContext(dragEvent,evObj,el);
+   if(!ctx)return;
+   e.preventDefault();
+   e.stopPropagation();
+   const pos=el.dataset.reorderPos||(e.clientY<el.getBoundingClientRect().top+el.getBoundingClientRect().height/2?'before':'after');
+   const dragged=dragEvent;
+   dragEvent=null;
+   clearReorderDropIndicators();
+   document.querySelectorAll('.drag-over').forEach(n=>n.classList.remove('drag-over'));
+   const siblingIds=getReorderSiblingIds(ctx.calId,ctx.dateKey,ctx.scope,ctx.slotHour);
+   const nextIds=reorderEventIds(siblingIds,dragged.id,evObj.id,pos);
+   if(nextIds)await saveEventReorder(ctx.calId,nextIds);
+  };
+
   el.ondragend=()=>{
    el.classList.remove('dragging');
    dragEvent=null;
+   clearReorderDropIndicators();
    document.querySelectorAll('.drag-over').forEach(n=>n.classList.remove('drag-over'));
   };
  });
@@ -3103,7 +3256,15 @@ async function deleteEventById(ev){
  }
 }
 
-// Keyboard shortcuts: d, w, m, Delete/Backspace, Cmd+C, Cmd+V
+// Deselect event when clicking empty space outside events and dialogs
+document.addEventListener('click',e=>{
+ if(!selectedEvent)return;
+ if(document.querySelector('dialog[open]'))return;
+ if(e.target?.closest?.('[data-event],[data-reorder-move],dialog'))return;
+ setSelectedEvent(null);
+});
+
+// Keyboard shortcuts: d, w, m, Esc, Enter, Alt+ArrowUp/Down, Delete/Backspace, Cmd+C, Cmd+V
 window.addEventListener('keydown',e=>{
  if(document.querySelector('.tt-page[open],.tt-editor[open]'))return;
  if(!$('#settings-page').hidden)return;
@@ -3112,6 +3273,24 @@ window.addEventListener('keydown',e=>{
 
  const key=e.key.toLowerCase();
  const isMetaOrCtrl=e.metaKey||e.ctrlKey;
+
+ if(key==='escape'&&!document.querySelector('dialog[open]')&&selectedEvent){
+  e.preventDefault();
+  setSelectedEvent(null);
+  return;
+ }
+
+ if(key==='enter'&&!isMetaOrCtrl&&!e.altKey&&!document.querySelector('dialog[open]')&&selectedEvent){
+  e.preventDefault();
+  openEvent(selectedEvent);
+  return;
+ }
+
+ if(e.altKey&&(key==='arrowup'||key==='arrowdown')&&!document.querySelector('dialog[open]')&&selectedEvent){
+  e.preventDefault();
+  moveSelectedEventOrder(selectedEvent,key==='arrowup'?-1:1);
+  return;
+ }
 
  if(key==='delete'||key==='backspace'){
   if(document.querySelector('#event-dialog[open]')&&editing){

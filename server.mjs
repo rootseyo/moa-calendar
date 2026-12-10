@@ -236,7 +236,7 @@ async function loadShareWithEvents(shareToken){
      )
      AND (e.is_cancelled IS NOT TRUE)
      AND c.status = 'ACTIVE'
-   ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)), e.title
+   ORDER BY COALESCE(e.start_date, (e.start_at AT TIME ZONE $6)::date), e.sort_order ASC NULLS LAST, COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)), e.title
   `,share.calendar_id,fromDate,toDateExclusive,rangeStartUtc,rangeEndUtc,timeZone);
  }else{
   events=await all(`
@@ -251,7 +251,7 @@ async function loadShareWithEvents(shareToken){
      )
      AND (e.is_cancelled IS NOT TRUE)
      AND c.status = 'ACTIVE'
-   ORDER BY COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)), e.title
+   ORDER BY COALESCE(e.start_date, (e.start_at AT TIME ZONE $6)::date), e.sort_order ASC NULLS LAST, COALESCE(e.start_at, (e.start_date::timestamp AT TIME ZONE $6)), e.title
   `,share.user_id,fromDate,toDateExclusive,rangeStartUtc,rangeEndUtc,timeZone);
  }
  return {share:{...share,workspace_timezone:timeZone},isExpired:false,isRevoked:false,events:events.map(ev=>projectEventToTimeZone(ev,timeZone)),timeZone};
@@ -1898,8 +1898,43 @@ async function handleRequest(req,res){
  }
  if(kind==='events' && req.method==='GET'){
   const displayTz=resolveTimeZone({userTimeZone:user.timezone,workspaceTimeZone:m.workspace_timezone});
-  const rows=await all(`SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date, j.event_id IS NOT NULL AS sync_pending, j.last_error AS sync_error FROM events e LEFT JOIN calendar_move_jobs j ON j.event_id=e.id WHERE e.calendar_id=$1 ORDER BY COALESCE(e.start_at,(e.start_date::timestamp AT TIME ZONE $2)), e.id`,id,displayTz);
+  const rows=await all(`SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date, j.event_id IS NOT NULL AS sync_pending, j.last_error AS sync_error FROM events e LEFT JOIN calendar_move_jobs j ON j.event_id=e.id WHERE e.calendar_id=$1 ORDER BY COALESCE(e.start_date,(e.start_at AT TIME ZONE $2)::date), e.sort_order ASC NULLS LAST, COALESCE(e.start_at,(e.start_date::timestamp AT TIME ZONE $2)), e.id`,id,displayTz);
   return json(rows.map(ev=>projectEventToTimeZone(ev,displayTz)));
+ }
+ if(kind==='events' && eventId==='reorder' && req.method==='PUT'){
+  await writeAccess(id,user);
+  const b=await body(req);
+  let entries=[];
+  if(Array.isArray(b.items)){
+   for(const item of b.items){
+    const itemId=typeof item?.id==='string'?item.id.trim():'';
+    const rawOrder=item?.sort_order??item?.sortOrder;
+    if(!itemId||!Number.isInteger(rawOrder))fail(400,'정렬할 일정 목록을 확인해 주세요.');
+    entries.push({id:itemId,sortOrder:rawOrder});
+   }
+  }else if(Array.isArray(b.eventIds)){
+   for(let idx=0;idx<b.eventIds.length;idx++){
+    const itemId=typeof b.eventIds[idx]==='string'?b.eventIds[idx].trim():'';
+    if(!itemId)fail(400,'정렬할 일정 목록을 확인해 주세요.');
+    entries.push({id:itemId,sortOrder:idx});
+   }
+  }else{
+   fail(400,'정렬할 일정 목록을 확인해 주세요.');
+  }
+  if(!entries.length||entries.length>500)fail(400,'정렬할 일정 목록을 확인해 주세요.');
+  const ids=entries.map(e=>e.id);
+  if(new Set(ids).size!==ids.length)fail(400,'중복된 일정 ID가 포함되어 있습니다.');
+  await transaction(async client=>{
+   const found=(await client.query('SELECT id FROM events WHERE calendar_id=$1 AND id = ANY($2::text[]) FOR UPDATE',[id,ids])).rows;
+   if(found.length!==ids.length)fail(403,'해당 캘린더에 속하지 않은 일정은 순서를 변경할 수 없습니다.');
+   const pending=(await client.query('SELECT 1 FROM calendar_move_jobs WHERE event_id = ANY($1::text[]) LIMIT 1',[ids])).rows[0];
+   if(pending)fail(409,'동기화 중인 일정은 순서를 변경할 수 없습니다.');
+   for(const entry of entries){
+    await client.query('UPDATE events SET sort_order=$1 WHERE id=$2 AND calendar_id=$3',[entry.sortOrder,entry.id,id]);
+   }
+  });
+  broadcast(id);
+  return json({ok:true,updated:entries.length});
  }
  if(kind==='events' && ['POST','PUT','DELETE'].includes(req.method)){
  await writeAccess(id,user);const b=await body(req);

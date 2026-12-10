@@ -1,4 +1,4 @@
-import { translateError } from './translations.js?v=20261208-tz-v1';
+import { translateError } from './translations.js?v=20261210-reorder-v1';
 
 // Theme: only 'light' (default) and 'dark' are supported. Initial paint is handled by /theme.js.
 export const THEMES=['light','dark'];
@@ -101,7 +101,7 @@ document.addEventListener('change',event=>{
  }
 });
 // Do not await: app.js imports this module for locale helpers.
-if(!refreshLanguage)import(locale==='ja'?'/app.ja.js?v=20261209-del-v1':locale==='en'?'/app.en.js?v=20261209-del-v1':'/app.js?v=20261209-del-v1').catch(error=>{
+if(!refreshLanguage)import(locale==='ja'?'/app.ja.js?v=20261210-reorder-v1':locale==='en'?'/app.en.js?v=20261210-reorder-v1':'/app.js?v=20261210-reorder-v1').catch(error=>{
  const app=document.querySelector('#app');
  app.replaceChildren();
  const wrap=document.createElement('main');wrap.className='loading';

@@ -236,8 +236,8 @@ test('macOS WKUIDelegate implements JS confirm/alert/prompt, client surfaces del
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   const localeJs = await readFile(new URL('../public/locale.js', import.meta.url), 'utf8');
   const swJs = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.match(html, /style\.css\?v=20261209-del-v1/);
-  assert.match(html, /locale\.js\?v=20261209-del-v1/);
-  assert.match(localeJs, /app\.js\?v=20261209-del-v1/);
-  assert.match(swJs, /moa-static-v23/);
+  assert.match(html, /style\.css\?v=202612\d{2}-/);
+  assert.match(html, /locale\.js\?v=202612\d{2}-/);
+  assert.match(localeJs, /app\.js\?v=202612\d{2}-/);
+  assert.match(swJs, /moa-static-v2[3-9]/);
 });

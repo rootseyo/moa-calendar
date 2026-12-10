@@ -280,3 +280,40 @@ export function resolveAdjustedEndDateTime(start, end, allDay = false) {
   return end || '';
  }
 }
+
+export function compareEventsBySortOrder(a, b) {
+ const aOrder = Number.isInteger(a?.sort_order) ? a.sort_order : Number.MAX_SAFE_INTEGER;
+ const bOrder = Number.isInteger(b?.sort_order) ? b.sort_order : Number.MAX_SAFE_INTEGER;
+ if (aOrder !== bOrder) return aOrder - bOrder;
+ const aAllDay = Number(Boolean(a?.all_day));
+ const bAllDay = Number(Boolean(b?.all_day));
+ if (aAllDay !== bAllDay) return bAllDay - aAllDay;
+ const startCmp = String(a?.start || '').localeCompare(String(b?.start || ''));
+ if (startCmp !== 0) return startCmp;
+ return String(a?.id || '').localeCompare(String(b?.id || ''));
+}
+
+export function reorderEventIds(orderedIds = [], draggedId, targetId, position = 'before') {
+ if (!Array.isArray(orderedIds) || !draggedId || !targetId || draggedId === targetId) return null;
+ const list = [...orderedIds];
+ const fromIdx = list.indexOf(draggedId);
+ const targetIdx = list.indexOf(targetId);
+ if (fromIdx === -1 || targetIdx === -1) return null;
+ list.splice(fromIdx, 1);
+ const nextTargetIdx = list.indexOf(targetId);
+ const insertIdx = position === 'after' ? nextTargetIdx + 1 : nextTargetIdx;
+ list.splice(insertIdx, 0, draggedId);
+ if (list.every((id, idx) => id === orderedIds[idx])) return null;
+ return list;
+}
+
+export function moveEventIdByStep(orderedIds = [], eventId, delta = 0) {
+ if (!Array.isArray(orderedIds) || !eventId || !Number.isInteger(delta) || delta === 0) return null;
+ const list = [...orderedIds];
+ const fromIdx = list.indexOf(eventId);
+ const toIdx = fromIdx + delta;
+ if (fromIdx === -1 || toIdx < 0 || toIdx >= list.length) return null;
+ const [item] = list.splice(fromIdx, 1);
+ list.splice(toIdx, 0, item);
+ return list;
+}
