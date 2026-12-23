@@ -1,5 +1,5 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261211-month-break-v2';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261223-login-devices-v1';
 import { english, assigneeCopy } from './translations.js?v=20261210-reorder-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
@@ -9,6 +9,7 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261223-login-devices-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -455,6 +456,7 @@ async function boot(){
     toast('캘린더에 참여했어요.');
    }catch(e){renderLogin(e.message,true);return;}
   }
+  linkPushToLogin();
   calendars=await api('/api/calendars');
   const migratedCount=await migrateSandboxEventsIfAny();
   const importedShare=await importPendingSharedScheduleIfAny();
@@ -805,7 +807,7 @@ const settingsSections={
  workspaces:{title:'워크스페이스 관리',description:'팀 멤버를 초대하고 관리자 · 멤버 · 게스트 역할을 관리하세요.'},
  calendar:{title:'캘린더 상세 설정',description:'캘린더 이름, 색상과 참여 권한을 관리하세요.'}
 };
-let settingsReturnPath='/';
+let settingsReturnPath='/',loginDevices=null;
 const isSettingsRoute=()=>/^\/settings(?:\/|$)/.test(location.pathname);
 const isSettingsPanel=section=>!$('#settings-page').hidden&&!$(`[data-settings-panel="${section}"]`).hidden;
 
@@ -846,6 +848,7 @@ function initializeSettingsPage(){
   e.currentTarget.setAttribute('aria-label',show?'앱 암호 숨기기':'앱 암호 표시');
  };
  initializePushSettings();
+ loginDevices=createLoginDevices({root:$('#login-devices-section'),api,toast,locale,esc});
 }
 
 function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
@@ -877,6 +880,7 @@ function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
   switchIntegrationTab('icloud');loadCalendarIntegrations();
  }
  if(section==='account'){
+  loginDevices?.load();
   renderMobileProfile();updateWeatherSettingsUI();$('#profile-name-input').value=me.user.name;$('#profile-name-error').textContent='';
  }
  if(section==='google')prepareGoogleImport();
@@ -1336,7 +1340,7 @@ function syncCalendarStreams(){
    if(isPrimary){
     connection=stream;
     stream.addEventListener('access-revoked',()=>{if(deletingCalendarId===calId){stream.close();return;}if(current?.id===calId)denyCalendarAccess('이 캘린더의 참여 권한이 해제됐어요.');else stream.close();});
-    stream.addEventListener('session-ended',()=>{if(current?.id===calId)denyCalendarAccess('관리자가 이 기기의 세션을 종료했어요. 다시 로그인해 주세요.');else stream.close();});
+    stream.addEventListener('session-ended',e=>{let reason='';try{reason=JSON.parse(e.data).reason;}catch{}if(current?.id===calId)denyCalendarAccess(reason==='device-logout'?remoteLogoutMessage(locale):'관리자가 이 기기의 세션을 종료했어요. 다시 로그인해 주세요.');else stream.close();});
     stream.addEventListener('event-collab',()=>{
      if(typeof loadCalendarActivities==='function')loadCalendarActivities().catch(()=>{});
      if(editing&&$('#event-dialog')?.open&&typeof loadEventCollaboration==='function')loadEventCollaboration(editing.id).catch(()=>{});
@@ -1692,6 +1696,17 @@ async function subscribeToPush() {
  }
  await api('/api/push/subscribe', 'POST', { subscription: sub });
  return sub;
+}
+
+// Keep this browser's push subscription tied to the current login, and drop it when the server no longer has it
+// (e.g. this device was signed out from another device) so the notification switch shows the real state.
+async function linkPushToLogin() {
+ try {
+  const sub = await getPushSubscription();
+  if (!sub) return;
+  const { registered } = await api('/api/push/link', 'POST', { endpoint: sub.endpoint });
+  if (!registered) await sub.unsubscribe();
+ } catch (e) { console.warn('Push link failed:', e.message); }
 }
 
 async function unsubscribeFromPush() {
@@ -4814,7 +4829,7 @@ async function denyCalendarAccess(message){
  closeSettingsPage();revealCalendar();
  connection?.close();connection=null;
  connected=false;events=[];sessions=[];current=null;calendars=[];dateNotes.clear();monthNotes.clear();wiki=null;wikiPostsState=null;notesRequest++;monthNotesRequest++;
- selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;
+ selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;loginDevices?.clear();
  assigneeRosters.clear();assigneeFormRequest++;showAssigneeLanes=false;laneScrollKey='';
  document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
  document.querySelectorAll('dialog form,#settings-page form').forEach(form=>form.reset());

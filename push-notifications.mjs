@@ -43,7 +43,7 @@ export function configureWebPush() {
   webpush.setVapidDetails(subject, publicKey, privateKey);
 }
 
-export async function savePushSubscription({ run }, userId, subscription, userAgent = '') {
+export async function savePushSubscription({ run }, userId, subscription, userAgent = '', sessionToken = null) {
   if (!subscription || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) {
     throw new Error('유효한 푸시 구독 정보가 필요합니다.');
   }
@@ -55,18 +55,29 @@ export async function savePushSubscription({ run }, userId, subscription, userAg
   const agent = String(userAgent || '').slice(0, 255);
 
   await run(
-    `INSERT INTO push_subscriptions(id, user_id, endpoint, p256dh, auth, user_agent, updated_at)
-     VALUES($1, $2, $3, $4, $5, $6, now())
+    `INSERT INTO push_subscriptions(id, user_id, endpoint, p256dh, auth, user_agent, session_token, updated_at)
+     VALUES($1, $2, $3, $4, $5, $6, $7, now())
      ON CONFLICT (endpoint) DO UPDATE SET
        user_id = EXCLUDED.user_id,
        p256dh = EXCLUDED.p256dh,
        auth = EXCLUDED.auth,
        user_agent = EXCLUDED.user_agent,
+       session_token = EXCLUDED.session_token,
        updated_at = now()`,
-    id, userId, endpoint, p256dh, auth, agent
+    id, userId, endpoint, p256dh, auth, agent, sessionToken
   );
 
   return { success: true };
+}
+
+// Ties this browser's existing subscription to its current login. `registered` is false when the server no longer
+// has the subscription (for example the device was signed out remotely), so the browser can drop its copy.
+export async function linkPushSubscription({ one, run }, userId, endpoint, sessionToken) {
+  const existing = await one('SELECT user_id FROM push_subscriptions WHERE endpoint = $1', endpoint);
+  if (existing?.user_id === userId) {
+    await run('UPDATE push_subscriptions SET session_token = $1 WHERE endpoint = $2 AND user_id = $3', sessionToken, endpoint, userId);
+  }
+  return { registered: Boolean(existing) };
 }
 
 export async function deletePushSubscription({ run }, endpoint) {

@@ -101,7 +101,7 @@ document.addEventListener('change',event=>{
  }
 });
 // Do not await: app.js imports this module for locale helpers.
-if(!refreshLanguage)import(locale==='ja'?'/app.ja.js?v=20261211-month-break-v2':locale==='en'?'/app.en.js?v=20261211-month-break-v2':'/app.js?v=20261211-month-break-v2').catch(error=>{
+if(!refreshLanguage)import(locale==='ja'?'/app.ja.js?v=20261223-login-devices-v1':locale==='en'?'/app.en.js?v=20261223-login-devices-v1':'/app.js?v=20261223-login-devices-v1').catch(error=>{
  const app=document.querySelector('#app');
  app.replaceChildren();
  const wrap=document.createElement('main');wrap.className='loading';

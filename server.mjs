@@ -24,7 +24,8 @@ import { createSyncEngine } from './caldav-sync.mjs';
 import { createCalendarMigration } from './calendar-migration.mjs';
 import {createCalendarMoveQueue} from './calendar-moves.mjs';
 import {hashPassword,verifyPassword,normalizeEmail,validEmail} from './local-auth.mjs';
-import {SESSION_TTL_MS,SESSION_TTL_SECONDS,shouldRenewSession} from './session-policy.mjs';
+import {SESSION_TTL_SECONDS,shouldRenewSession} from './session-policy.mjs';
+import {createSession,extendSession,listLoginSessions,revokeLoginSession,revokeOtherLoginSessions,startSessionCleanup} from './login-sessions.mjs';
 import { parseEnvironment, getWeekRange, getMonthRange, renderSharedScheduleHtml } from './schedule-shares.mjs';
 import { ALLOWED_REACTION_EMOJIS, renderPollPageHtml, recordCalendarActivity } from './schedule-polls.mjs';
 import {
@@ -56,6 +57,7 @@ import { listWorkspaces, createWorkspace, getWorkspace, updateWorkspace, renameW
 import {
   getVapidPublicKey,
   savePushSubscription,
+  linkPushSubscription,
   deletePushSubscription,
   sendPushToUser,
   notifyCalendarActivity,
@@ -117,13 +119,17 @@ async function writeAccess(ident,user) {
  if(readOnly)fail(403,'읽기 전용 캘린더입니다. 기본 캘린더에 일정을 복사해 주세요.');
 }
 function cookie(name,value,age) { return `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${origin.startsWith('https:')?'; Secure':''}`; }
-async function signIn(res,id,name) { await run('INSERT INTO users(id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET updated_at=now()',id,name); const account=await one('SELECT status FROM users WHERE id=$1',id);if(account.status!=='ACTIVE')fail(403,'이용이 정지된 계정입니다.');const t=token(); await run('INSERT INTO sessions(token,user_id,expires) VALUES($1,$2,$3)',hash(t),id,Date.now()+SESSION_TTL_MS); res.setHeader('Set-Cookie',cookie('session',t,SESSION_TTL_SECONDS)); }
-async function renewSession(res,sessionToken,expires) {
- if(!shouldRenewSession(expires))return;
+async function signIn(req,res,id,name) { await run('INSERT INTO users(id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET updated_at=now()',id,name); const account=await one('SELECT status FROM users WHERE id=$1',id);if(account.status!=='ACTIVE')fail(403,'이용이 정지된 계정입니다.');const t=token(); await createSession({run},{tokenHash:hash(t),userId:id,userAgent:req.headers['user-agent']}); res.setHeader('Set-Cookie',cookie('session',t,SESSION_TTL_SECONDS)); }
+async function renewSession(req,res,sessionToken,user) {
+ if(user.session_last_used_at&&!shouldRenewSession(user.expires))return;
  try{
-  const renewed=await run('UPDATE sessions SET expires=$1 WHERE token=$2 AND expires>$3',Date.now()+SESSION_TTL_MS,hash(sessionToken),Date.now());
-  if(renewed.rowCount)res.setHeader('Set-Cookie',cookie('session',sessionToken,SESSION_TTL_SECONDS));
+  if(await extendSession({run},{tokenHash:hash(sessionToken),userAgent:req.headers['user-agent']}))res.setHeader('Set-Cookie',cookie('session',sessionToken,SESSION_TTL_SECONDS));
  }catch(e){console.warn('Session renewal failed:',e.message);}
+}
+function endSessionStreams(tokens) {
+ const ended=new Set(tokens),affected=new Set();
+ for(const [cid,c] of clients)if(ended.has(c.session)){clients.delete(cid);affected.add(c.calendar);c.res.write('event: session-ended\ndata: {"reason":"device-logout"}\n\n');c.res.end();}
+ for(const calendarId of affected)broadcast(calendarId,'presence');
 }
 const providers = {
  google:{auth:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token',info:'https://openidconnect.googleapis.com/v1/userinfo',scope:'openid',calendarScope:`openid ${GOOGLE_CALENDAR_SCOPE} ${GOOGLE_CALENDAR_LIST_SCOPE}`,id:process.env.GOOGLE_CLIENT_ID,secret:process.env.GOOGLE_CLIENT_SECRET},
@@ -627,9 +633,9 @@ async function handleRequest(req,res){
   if (servePublicPage(req, res, p, origin, inviteMeta)) return;
  }
  if (servePublicPage(req, res, p, origin)) return;
- const user=cookies.session?await one('SELECT users.*,sessions.expires FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=$1 AND expires>$2',hash(cookies.session),Date.now()):null;
+ const user=cookies.session?await one('SELECT users.*,sessions.expires,sessions.last_used_at AS session_last_used_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=$1 AND expires>$2',hash(cookies.session),Date.now()):null;
  if(user?.status==='SUSPENDED') fail(403,'이용이 정지된 계정입니다.');
- if(user&&p.startsWith('/api/'))await renewSession(res,cookies.session,user.expires);
+ if(user&&p.startsWith('/api/'))await renewSession(req,res,cookies.session,user);
  if(p==='/api/analytics/event'&&req.method==='POST'){
   const b=await body(req);
   const eventName=typeof b.event==='string'?b.event.trim():'';
@@ -794,7 +800,7 @@ async function handleRequest(req,res){
   const passwordHash=await hashPassword(password),id=`email:${randomUUID()}`;
   try{await transaction(async client=>{await client.query('INSERT INTO users(id,name) VALUES($1,$2)',[id,name]);await client.query('INSERT INTO local_accounts(user_id,email,password_hash,terms_accepted_at) VALUES($1,$2,$3,now())',[id,email,passwordHash]);await ensureDefaultCalendar(client,id);});}
   catch(error){if(error.code==='23505')fail(409,'이미 가입된 이메일입니다.');throw error;}
-  await signIn(res,id,name);return json({ok:true,isNewUser:true},201);
+  await signIn(req,res,id,name);return json({ok:true,isNewUser:true},201);
  }
  if(p==='/auth/email/login'&&req.method==='POST'){
   const b=await body(req),email=normalizeEmail(b.email),password=typeof b.password==='string'?b.password:'';
@@ -806,9 +812,9 @@ async function handleRequest(req,res){
   if(!accepted){recordPasswordAttempt(emailKey);fail(401,'이메일 또는 비밀번호를 확인해 주세요.');}
   passwordAttempts.delete(emailKey);
   if(account.status!=='ACTIVE')fail(403,'이용이 정지된 계정입니다.');
-  await signIn(res,account.user_id,account.name);return json({ok:true});
+  await signIn(req,res,account.user_id,account.name);return json({ok:true});
  }
- if(p==='/auth/demo' && req.method==='POST' && demo){const b=await body(req);await signIn(res,`demo:${randomUUID()}`,validText(b.name,30)?b.name:'체험 사용자');return json({ok:true});}
+ if(p==='/auth/demo' && req.method==='POST' && demo){const b=await body(req);await signIn(req,res,`demo:${randomUUID()}`,validText(b.name,30)?b.name:'체험 사용자');return json({ok:true});}
  if(p==='/auth/logout' && req.method==='POST'){if(cookies.session){await run('DELETE FROM sessions WHERE token=$1',hash(cookies.session));for(const [id,c] of clients)if(c.session===hash(cookies.session)){clients.delete(id);c.res.end();broadcast(c.calendar,'presence');}}res.setHeader('Set-Cookie',cookie('session','',0));return json({ok:true});}
  const auth=p.match(/^\/auth\/(google|kakao)(\/callback)?$/);
  if(auth){
@@ -890,7 +896,7 @@ async function handleRequest(req,res){
   });
  }
 
- await signIn(res, effectiveUserId, provider==='google'?'구글 사용자':(info.kakao_account?.profile?.nickname||'카카오 사용자'));
+ await signIn(req, res, effectiveUserId, provider==='google'?'구글 사용자':(info.kakao_account?.profile?.nickname||'카카오 사용자'));
  return redirect(isNewUser?withResult('welcome','1'):returnUrl);
  }
  if(p==='/api/push/vapid-public-key'&&req.method==='GET'){
@@ -898,10 +904,29 @@ async function handleRequest(req,res){
  }
  if(p.startsWith('/api/')){
  if(!user)fail(401,'로그인이 필요합니다.');
+ const loginSession=p.match(/^\/api\/me\/sessions(?:\/([a-f0-9]{64}))?$/);
+ if(loginSession){
+  const currentToken=hash(cookies.session);
+  if(req.method==='GET'&&!loginSession[1])return json(await listLoginSessions({all},{userId:user.id,currentToken}));
+  if(req.method==='DELETE'){
+   if(loginSession[1]===currentToken)fail(400,'현재 사용 중인 세션은 로그아웃으로 종료해 주세요.');
+   const ended=loginSession[1]
+    ?await revokeLoginSession({transaction},{userId:user.id,token:loginSession[1]})
+    :await revokeOtherLoginSessions({transaction},{userId:user.id,currentToken});
+   endSessionStreams(ended);
+   return json({ok:true,ended:ended.length});
+  }
+  fail(405,'허용되지 않은 요청입니다.');
+ }
  if(p==='/api/push/subscribe'&&req.method==='POST'){
   const b=await body(req);
-  await savePushSubscription({run},user.id,b.subscription,req.headers['user-agent']);
+  await savePushSubscription({run},user.id,b.subscription,req.headers['user-agent'],hash(cookies.session));
   return json({ok:true});
+ }
+ if(p==='/api/push/link'&&req.method==='POST'){
+  const b=await body(req);
+  if(typeof b.endpoint!=='string'||!b.endpoint)fail(400,'유효한 푸시 구독 정보가 필요합니다.');
+  return json(await linkPushSubscription({one,run},user.id,b.endpoint.slice(0,1000),hash(cookies.session)));
  }
  if(p==='/api/push/unsubscribe'&&req.method==='POST'){
   const b=await body(req);
@@ -2104,5 +2129,6 @@ if (shouldListen) {
   server.listen(port,'127.0.0.1',()=>console.log(`모아 캘린더: ${origin} (포트 ${port})${demo?' (개발용 체험 모드)':''}`));
   calendarMoves.start();
   syncEngine.startBackgroundSync(Number(process.env.CALDAV_SYNC_INTERVAL_MS || 15 * 60 * 1000));
+  startSessionCleanup({run});
   startReminderWorker({all,run,fetchWeather:fetchTodayWeatherSummary});
 }
