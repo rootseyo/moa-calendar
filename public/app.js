@@ -1,6 +1,6 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261223-login-devices-v1';
-import { english, assigneeCopy } from './translations.js?v=20261210-reorder-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261223-ux-fixes-v1';
+import { english, assigneeCopy } from './translations.js?v=20261223-ux-fixes-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
@@ -9,7 +9,7 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261223-login-devices-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261223-ux-fixes-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -2074,9 +2074,17 @@ function renderCalendar(){
  renderCalendarTzBadge();
 }
 
-function renderAgendaItem(e){
+// Time shown beside a title in the selected-date list; multi-day events show what applies to that date.
+function agendaTimeLabel(e,key){
+ if(e.all_day)return e.is_todo?'':'하루 종일';
+ const {startKey,endKey,multiDay}=getEventRange(e);
+ if(multiDay&&key>startKey)return key===endKey&&e.end.slice(0,10)===key?`~ ${formatKoreanTime(e.end)}`:'하루 종일';
+ return formatKoreanTime(e.start);
+}
+function renderAgendaItem(e,key=e.start.slice(0,10)){
  const eventColor=esc(e.color||'sage');
- return `<button class="agenda-item ${eventColor} ${e.is_todo?'is-todo has-todo':''} ${e.completed?'is-completed':''} ${e.is_cancelled?'is-cancelled':''}" data-agenda="${esc(e.id)}"><div class="todo-detail-line">${renderTodoCheck(e,'agenda-todo-check')}<strong>${esc(e.title)}</strong></div></button>`;
+ const time=agendaTimeLabel(e,key);
+ return `<button class="agenda-item ${eventColor} ${e.is_todo?'is-todo has-todo':''} ${e.completed?'is-completed':''} ${e.is_cancelled?'is-cancelled':''}" data-agenda="${esc(e.id)}"><div class="todo-detail-line">${renderTodoCheck(e,'agenda-todo-check')}<strong>${esc(e.title)}</strong>${time?`<small class="agenda-item-time">${esc(time)}</small>`:''}</div></button>`;
 }
 
 function renderSelectedDate(){
@@ -2087,7 +2095,7 @@ function renderSelectedDate(){
  const items=dayEvents(selected);
  $('#agenda-count').textContent=`${items.length}개의 일정이 있어요`;
  $('#mobile-agenda-summary').textContent=`${dateLabel(d)}${holiday?` (${holiday})`:''} · ${items.length} ${locale==='en'?'events':'개 일정'}`;
- $('#agenda-list').innerHTML=items.length?items.map(renderAgendaItem).join(''):`<div class="empty-agenda">${emptyIcon}<p>아직 일정이 없어요.<br>새로운 약속을 더해보세요.</p></div>`;
+ $('#agenda-list').innerHTML=items.length?items.map(e=>renderAgendaItem(e,selected)).join(''):`<div class="empty-agenda">${emptyIcon}<p>아직 일정이 없어요.<br>새로운 약속을 더해보세요.</p></div>`;
  document.querySelectorAll('[data-agenda]').forEach(b=>b.onclick=e=>{
   if(e.target.closest('[data-todo-check]'))return;
   openEvent(events.find(ev=>ev.id===b.dataset.agenda));
@@ -2888,10 +2896,23 @@ async function moveSelectedEventOrder(evObj,delta){
  await saveEventReorder(calId,nextIds);
 }
 
+// On phones the selected date's events sit below the month grid. Bring up as much of the list
+// as fits while the tapped week stays visible under the sticky toolbar.
+function revealMobileAgenda(){
+ if(!mobileCalendar.matches||viewMode!=='month')return;
+ const cell=document.querySelector(`[data-date-cell="${selected}"]`),agenda=$('#agenda-list')?.closest('.agenda');
+ if(!cell||!agenda)return;
+ const top=document.querySelector('.calendar-toolbar')?.offsetHeight||0;
+ const covers=[...document.querySelectorAll('.mobile-bottom-nav,.site-footer,#mobile-create-event')].map(el=>el.getBoundingClientRect()).filter(r=>r.height);
+ const bottom=Math.min(window.innerHeight,...covers.map(r=>r.top));
+ const distance=Math.min(agenda.getBoundingClientRect().bottom-bottom,cell.getBoundingClientRect().top-top-4);
+ if(distance>0)window.scrollBy({top:distance,behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+}
+
 function attachEventInteractions(){
- const selectDate=key=>{
+ const selectDate=(key,reveal=true)=>{
   selected=key;
-  if(mobileCalendar.matches){renderCalendar();return;}
+  if(mobileCalendar.matches){renderCalendar();if(reveal)revealMobileAgenda();return;}
   document.querySelectorAll('[data-date-cell]').forEach(cell=>{
    cell.classList.toggle('selected',cell.classList.contains('day')&&cell.dataset.dateCell===key);
    cell.classList.toggle('is-selected',cell.classList.contains('week-col')&&cell.dataset.dateCell===key);
@@ -2900,8 +2921,9 @@ function attachEventInteractions(){
   renderSelectedDate();
  };
  document.querySelectorAll('[data-date]').forEach(button=>button.onclick=e=>{
-  e.stopPropagation();selectDate(button.dataset.date);
-  if(mobileCalendar.matches&&button.classList.contains('more-events'))$('#details-panel').scrollIntoView({block:'start'});
+  const showAll=button.classList.contains('more-events');
+  e.stopPropagation();selectDate(button.dataset.date,!showAll);
+  if(mobileCalendar.matches&&showAll)$('#details-panel').scrollIntoView({block:'start'});
  });
  document.querySelectorAll('[data-date-cell]').forEach(cell=>{
   cell.onclick=e=>{
@@ -3658,6 +3680,7 @@ function openEvent(event,defaultStart,defaultEnd,copying=false){
    setEventFormExpanded(next);
   };
  }
+ if(typeof rememberEventForm==='function')rememberEventForm();
  dlg.showModal();
  dlg.scrollTop=0;
  if(!event&&!readonly)f.elements.title.focus({preventScroll:true});
@@ -3667,9 +3690,36 @@ $('#event-dialog').addEventListener('click',e=>{
  if(e.target!==e.currentTarget)return;
  const rect=e.currentTarget.getBoundingClientRect();
  const isInDialog=rect.top<=e.clientY&&e.clientY<=rect.bottom&&rect.left<=e.clientX&&e.clientX<=rect.right;
- if(!isInDialog){
-  e.currentTarget.close();
- }
+ if(!isInDialog)closeEventDialog();
+});
+
+// Closing the event dialog without saving asks first when something was entered.
+let savedEventForm='',eventAssigneeTouched=false;
+function eventFormState(){
+ // The assignee list loads after the dialog opens, so its changes are tracked by the user's own input instead.
+ return JSON.stringify([...new FormData($('#event-form'))].filter(([name])=>name!=='assignee_id'));
+}
+function rememberEventForm(){
+ savedEventForm=eventFormState();eventAssigneeTouched=false;
+ $('#event-comment-input').value='';
+}
+function eventFormIsDirty(){
+ return eventAssigneeTouched||Boolean($('#event-comment-input').value.trim())||eventFormState()!==savedEventForm;
+}
+function confirmEventDiscard(){
+ return $('#event-form').dataset.saving==='true'||!eventFormIsDirty()||confirm(translateMessage('저장하지 않은 내용이 사라져요. 그래도 닫을까요?'));
+}
+function closeEventDialog(){
+ if(confirmEventDiscard())$('#event-dialog').close();
+}
+$('#event-form').elements.assignee_id.addEventListener('change',()=>{eventAssigneeTouched=true;});
+$('#event-dialog').addEventListener('keydown',e=>{
+ // Browsers close on a repeated Escape without a cancelable event, so handle the key itself.
+ if(e.key!=='Escape'||e.isComposing||e.defaultPrevented)return;
+ e.preventDefault();e.stopPropagation();closeEventDialog();
+});
+$('#event-dialog').addEventListener('cancel',e=>{
+ if(e.target===e.currentTarget&&!confirmEventDiscard())e.preventDefault();
 });
 
 $('#event-form').onsubmit=async e=>{
@@ -3735,7 +3785,7 @@ $('#event-form').onsubmit=async e=>{
  finally{f.dataset.saving='false';submit.disabled=false;submit.textContent=submitText;}
 };
 
-$('#copy-event').onclick=e=>{e.stopPropagation();if(editing){const source={...editing};$('#event-dialog').close();openEvent(source,null,null,true);}};
+$('#copy-event').onclick=e=>{e.stopPropagation();if(editing&&confirmEventDiscard()){const source={...editing};$('#event-dialog').close();openEvent(source,null,null,true);}};
 
 $('#delete-event').onclick=()=>{
  if(editing)deleteEventById(editing);
@@ -4094,7 +4144,7 @@ $('#revoke-invites').onclick=async()=>{
  }catch(e){$('#share-dialog .form-error').textContent=e.message;}
 };
 
-document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>{const dialog=b.closest('dialog');if(dialog.id==='event-dialog')closeEventDialog();else dialog.close();});
 
 function openFeedbackDialog(){
  const dialog=$('#feedback-dialog');

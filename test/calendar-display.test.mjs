@@ -50,14 +50,23 @@ test('mobile search opens with focus and closes with cleared results',()=>{
  context.setMobileSearchOpen(false);
  assert.equal(open,false);assert.equal(expanded,'false');assert.equal(focused,false);assert.equal(cleared,true);
 });
-test('right panel agenda shows only event titles and optional todo controls',()=>{
- const render=source.slice(source.indexOf('function renderAgendaItem('),source.indexOf('function renderSelectedDate('));
- const context=vm.createContext({esc:s=>String(s),renderTodoCheck:e=>e.is_todo?'<span data-todo-check="event"></span>':''});
+test('right panel agenda shows event titles, times and optional todo controls',()=>{
+ const render=source.slice(source.indexOf('function agendaTimeLabel('),source.indexOf('function renderSelectedDate('));
+ const context=vm.createContext({esc:s=>String(s),renderTodoCheck:e=>e.is_todo?'<span data-todo-check="event"></span>':'',locale:'ko',shiftDate:(key,days)=>new Date(Date.parse(key)+days*864e5).toISOString().slice(0,10)});
+ for(const name of ['formatKoreanTime','getEventRange']){const at=source.indexOf(`function ${name}(`);vm.runInContext(source.slice(at,source.indexOf('\n}',at)+2),context);}
  vm.runInContext(render,context);
+ const trip={id:'trip',title:'여행',start:'2026-12-29T09:00',end:'2026-12-31T18:30'};
+ assert.equal(context.agendaTimeLabel(trip,'2026-12-29'),'오전9시');
+ assert.equal(context.agendaTimeLabel(trip,'2026-12-30'),'하루 종일');
+ assert.equal(context.agendaTimeLabel(trip,'2026-12-31'),'~ 오후6시30분');
+ assert.equal(context.agendaTimeLabel({...trip,end:'2026-12-31T00:00'},'2026-12-30'),'하루 종일');
+ assert.equal(context.agendaTimeLabel({all_day:true,start:'2026-12-29T00:00',end:'2026-12-30T00:00'},'2026-12-29'),'하루 종일');
+ assert.equal(context.agendaTimeLabel({all_day:true,is_todo:true,start:'2026-12-29T00:00',end:'2026-12-30T00:00'},'2026-12-29'),'');
  for(const is_todo of [false,true]){
   const html=context.renderAgendaItem({id:'event',title:'회의 일정',category:'업무 분류',notes:'비공개 메모',start:'2026-10-15T09:00',end:'2026-10-15T10:00',is_todo});
   assert.match(html,/<strong>회의 일정<\/strong>/);
-  assert.doesNotMatch(html,/업무 분류|비공개 메모|09:00|10:00|agenda-category|agenda-time/);
+  assert.match(html,/<small class="agenda-item-time">오전9시<\/small>/);
+  assert.doesNotMatch(html,/업무 분류|비공개 메모|agenda-category/);
   assert.equal(html.includes('data-todo-check'),is_todo);
  }
 });
