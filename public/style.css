@@ -2341,9 +2341,18 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 }
 @media(min-width:1500px){.workspace .right-panel-content{padding:28px 24px}}
 
-/* Extended month view: the following month continues below without being dimmed. */
+/* Extended month view: the following month starts on a fresh row after a month divider. */
 .month-start-label{font-size:10px;font-weight:700;color:var(--green);margin-left:2px;white-space:nowrap}
 .month-grid.is-extended .day.month-first{box-shadow:inset 2px 0 0 var(--green)}
+.month-grid.is-extended.is-current-month{border-radius:0}
+.month-divider{display:flex;align-items:center;padding-block:10px;padding-inline:14px;border-inline:1px solid var(--border);background:var(--surface-subtle,#fafbf8);color:var(--green);font-size:14px;font-weight:700;letter-spacing:-.2px}
+.day.day-pad{background:var(--surface-subtle,#fcfdfb);pointer-events:none}
+.day.day-pad-month{display:flex;align-items:center;justify-content:center}
+.month-big-number{font-size:clamp(32px,3.6vw,48px);font-weight:800;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--green) 42%,transparent);user-select:none}
+.day.has-month-watermark{position:relative}
+.day.has-month-watermark>.day-header-row,
+.day.has-month-watermark>.day-events{position:relative;z-index:1}
+.month-big-number.is-watermark{position:absolute;inset-block-end:6px;inset-inline-end:10px;font-size:clamp(30px,3.2vw,46px);color:color-mix(in srgb,var(--green) 16%,transparent);pointer-events:none;z-index:0}
 .sidebar-profile>span:nth-child(2){min-width:0;white-space:nowrap;text-overflow:ellipsis}
 .sidebar-profile>span:nth-child(2) small{overflow:hidden;text-overflow:ellipsis}
 /* To Do List: who does what by when, in one plain shared list. */

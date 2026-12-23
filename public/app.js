@@ -1,5 +1,5 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261210-reorder-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261211-month-break-v2';
 import { english, assigneeCopy } from './translations.js?v=20261210-reorder-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
@@ -2371,61 +2371,99 @@ function renderMonthView(){
  const layout=monthGridLayout();
  lastMonthLayoutKey=`${layout.weeks}:${layout.visibleCount}`;
  const visibleCount=layout.visibleCount;
+ const currentFirst=new Date(month.getFullYear(),month.getMonth(),1);
  const nextMonth=new Date(month.getFullYear(),month.getMonth()+1,1);
- const start=new Date(month.getFullYear(),month.getMonth(),1-new Date(month.getFullYear(),month.getMonth(),1).getDay());
- const days=Array.from({length:layout.weeks*7},(_,i)=>{
-  const d=new Date(start);
-  d.setDate(start.getDate()+i);
-  const key=dateKey(d);
-  return {d,key,items:dayEvents(key),holiday:getHoliday(key)};
- });
+ const todayKeyStr=todayKey();
 
- const weekAllocations=[];
- for(let w=0;w<layout.weeks;w++){
-  const weekKeys=days.slice(w*7,w*7+7).map(day=>day.key);
-  weekAllocations.push(allocateWeekSlots(weekKeys));
+ const renderGridSection=(targetMonth,weekCount,{inNextMonth=false,padBefore=null,padAfter=null,extraClass=''}={})=>{
+  const first=new Date(targetMonth.getFullYear(),targetMonth.getMonth(),1);
+  const start=new Date(first.getFullYear(),first.getMonth(),1-first.getDay());
+  const days=Array.from({length:weekCount*7},(_,i)=>{
+   const d=new Date(start);
+   d.setDate(start.getDate()+i);
+   const key=dateKey(d);
+   const isPad=(padBefore&&d<padBefore)||(padAfter&&d>=padAfter);
+   return {d,key,isPad,items:isPad?[]:dayEvents(key),holiday:isPad?null:getHoliday(key)};
+  });
+
+  const weekAllocations=[];
+  for(let w=0;w<weekCount;w++){
+   const weekDays=days.slice(w*7,w*7+7);
+   const weekKeys=weekDays.map(day=>day.key);
+   const activeDays=weekDays.filter(day=>!day.isPad);
+   const rangeStart=activeDays[0]?.key;
+   const rangeEnd=activeDays[activeDays.length-1]?.key;
+   const weekEvents=rangeStart&&rangeEnd?events.filter(e=>{
+    const {startKey,endKey}=getEventRange(e);
+    return startKey<=rangeEnd&&endKey>=rangeStart;
+   }):[];
+   weekAllocations.push(allocateWeekSlots(weekKeys,weekEvents));
+  }
+
+  const styleParts=[];
+  if(layout.rowMin)styleParts.push(`--month-row-min:${layout.rowMin}px`);
+  if(layout.extended)styleParts.push(`flex:${weekCount} 0 auto`);
+  const styleAttr=styleParts.length?` style="${styleParts.join(';')}"`:'';
+
+  const monthNumber=targetMonth.getMonth()+1;
+  return `<div class="month-grid ${layout.extended?'is-extended':''} ${extraClass}"${styleAttr}>${days.map((day,i)=>{
+   if(day.isPad){
+    if(inNextMonth&&i===0)return `<div class="day outside day-pad day-pad-month" aria-hidden="true"><span class="month-big-number">${monthNumber}</span></div>`;
+    return '<div class="day outside day-pad" aria-hidden="true"></div>';
+   }
+   const {d,key,items,holiday}=day;
+   const col=i%7;
+   const weekIndex=Math.floor(i/7);
+   const daySlots=weekAllocations[weekIndex][col]||[];
+
+   let trimmed=[...daySlots];
+   while(trimmed.length>0&&!trimmed[trimmed.length-1])trimmed.pop();
+
+   let visibleSlots=trimmed.slice(0,visibleCount);
+   while(visibleSlots.length>0&&!visibleSlots[visibleSlots.length-1])visibleSlots.pop();
+
+   const renderedEvents=visibleSlots.filter(Boolean);
+   const hiddenCount=items.length-renderedEvents.length;
+   const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
+   const isTargetMonth=d.getMonth()===targetMonth.getMonth()&&d.getFullYear()===targetMonth.getFullYear();
+   const isOutside=!isTargetMonth;
+   const isNextMonthDay=inNextMonth&&isTargetMonth;
+   const showWeather=!isOutside&&key>=todayKeyStr;
+   const rowStart=col===0||(col>0&&days[i-1].isPad);
+   const rowEnd=col===6||(col<6&&days[i+1].isPad);
+   const showMonthWatermark=inNextMonth&&i===0;
+
+   return `<div class="day ${isOutside?'outside':''} ${isNextMonthDay?'next-month':''} ${showMonthWatermark?'has-month-watermark':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
+    ${showMonthWatermark?`<span class="month-big-number is-watermark" aria-hidden="true">${monthNumber}</span>`:''}
+    <div class="day-header-row">
+     <div class="calendar-date-pair">
+      <button class="day-number ${key===todayKeyStr?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
+      ${showWeather?renderWeatherBadge(key,'month'):''}
+     </div>
+     <div class="calendar-date-detail">
+      ${isOutside?'':renderLunarLabel(key,'month')}
+      ${holiday?`<span class="day-holiday-name" title="${esc(holiday)}">${esc(holiday)}</span>`:''}
+     </div>
+    </div>
+    <div class="day-events">
+      ${visibleSlots.map(e=>e?renderEventPill(e,true,key,{col,rowStart,rowEnd}):'<div class="event-pill-spacer" aria-hidden="true"></div>').join('')}
+      ${hiddenCount>0?`<button class="more-events" data-date="${key}" aria-label="${key}의 모든 일정 보기">+${hiddenCount}개</button>`:''}
+    </div>
+   </div>`;
+  }).join('')}</div>`;
+ };
+
+ const weekdaysHtml=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div>`;
+ if(!layout.extended){
+  $('#calendar').innerHTML=`${weekdaysHtml}${renderGridSection(month,layout.weeks)}`;
+  return;
  }
 
- const todayKeyStr=todayKey();
- $('#calendar').innerHTML=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div><div class="month-grid ${layout.extended?'is-extended':''}"${layout.rowMin?` style="--month-row-min:${layout.rowMin}px"`:''}>${days.map((day,i)=>{
-  const {d,key,items,holiday}=day;
-  const col=i%7;
-  const weekIndex=Math.floor(i/7);
-  const daySlots=weekAllocations[weekIndex][col]||[];
-
-  let trimmed=[...daySlots];
-  while(trimmed.length>0&&!trimmed[trimmed.length-1])trimmed.pop();
-
-  let visibleSlots=trimmed.slice(0,visibleCount);
-  while(visibleSlots.length>0&&!visibleSlots[visibleSlots.length-1])visibleSlots.pop();
-
-  const renderedEvents=visibleSlots.filter(Boolean);
-  const hiddenCount=items.length-renderedEvents.length;
-  const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
-  const inNextMonth=layout.extended&&d.getMonth()===nextMonth.getMonth()&&d.getFullYear()===nextMonth.getFullYear();
-  const isOutside=d.getMonth()!==month.getMonth()&&!inNextMonth;
-  const monthStartLabel=inNextMonth&&d.getDate()===1?`<span class="month-start-label">${esc(d.toLocaleDateString(locale,{month:'short'}))}</span>`:'';
-  // Weather only for today/future days in this month; lunar dates only for this month (less noise per cell)
-  const showWeather=!isOutside&&key>=todayKeyStr;
-
-  return `<div class="day ${isOutside?'outside':''} ${inNextMonth?'next-month':''} ${monthStartLabel?'month-first':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
-   <div class="day-header-row">
-    <div class="calendar-date-pair">
-     <button class="day-number ${key===todayKeyStr?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
-     ${monthStartLabel}
-     ${showWeather?renderWeatherBadge(key,'month'):''}
-    </div>
-    <div class="calendar-date-detail">
-     ${isOutside?'':renderLunarLabel(key,'month')}
-     ${holiday?`<span class="day-holiday-name" title="${esc(holiday)}">${esc(holiday)}</span>`:''}
-    </div>
-   </div>
-   <div class="day-events">
-     ${visibleSlots.map(e=>e?renderEventPill(e,true,key,{col}):'<div class="event-pill-spacer" aria-hidden="true"></div>').join('')}
-     ${hiddenCount>0?`<button class="more-events" data-date="${key}" aria-label="${key}의 모든 일정 보기">+${hiddenCount}개</button>`:''}
-   </div>
-  </div>`;
- }).join('')}</div>`;
+ const currentWeeks=layout.currentWeeks||Math.ceil((currentFirst.getDay()+new Date(month.getFullYear(),month.getMonth()+1,0).getDate())/7);
+ const nextWeeks=layout.nextWeeks||Math.ceil((nextMonth.getDay()+new Date(nextMonth.getFullYear(),nextMonth.getMonth()+1,0).getDate())/7);
+ const nextMonthLabel=nextMonth.toLocaleDateString(locale,{month:'long'});
+ const dividerHtml=`<div class="month-divider" role="heading" aria-level="3"><span class="month-divider-label">${esc(nextMonthLabel)}</span></div>`;
+ $('#calendar').innerHTML=`${weekdaysHtml}${renderGridSection(month,currentWeeks,{padAfter:nextMonth,extraClass:'is-current-month'})}${dividerHtml}${renderGridSection(nextMonth,nextWeeks,{inNextMonth:true,padBefore:nextMonth,extraClass:'is-next-month'})}`;
 }
 
 function isAssigneeView(){
@@ -2511,9 +2549,12 @@ window.addEventListener('resize',()=>{
 // tall screens and keep a readable minimum height (the column scrolls) on shorter ones.
 function monthGridLayout(){
  const first=new Date(month.getFullYear(),month.getMonth(),1);
+ const nextFirst=new Date(month.getFullYear(),month.getMonth()+1,1);
  const daysIn=offset=>new Date(month.getFullYear(),month.getMonth()+offset+1,0).getDate();
- const extendedWeeks=Math.ceil((first.getDay()+daysIn(0)+daysIn(1))/7);
- const fallback={weeks:6,extended:false,visibleCount:mobileCalendar.matches?2:3,rowMin:null};
+ const currentWeeks=Math.ceil((first.getDay()+daysIn(0))/7);
+ const nextWeeks=Math.ceil((nextFirst.getDay()+daysIn(1))/7);
+ const extendedWeeks=currentWeeks+nextWeeks;
+ const fallback={weeks:6,currentWeeks:6,nextWeeks:0,extended:false,visibleCount:mobileCalendar.matches?2:3,rowMin:null};
  if(!fillCalendar.matches)return fallback;
  const section=document.querySelector('.calendar-section'),cal=$('#calendar');
  if(!section||!cal)return fallback;
@@ -2522,12 +2563,13 @@ function monthGridLayout(){
  const footer=section.querySelector('.calendar-footer');
  const footerH=footer?footer.getBoundingClientRect().height+8:0;
  const padBottom=parseFloat(getComputedStyle(section).paddingBottom)||0;
- const available=secRect.top+section.clientHeight-calTop-footerH-padBottom-40;
+ const dividerH=40;
+ const available=secRect.top+section.clientHeight-calTop-footerH-padBottom-40-dividerH;
  const minRow=100;
  const weeks=extendedWeeks,extended=true;
  const rowH=Math.max(minRow,available/weeks);
  const visibleCount=Math.min(8,Math.max(2,Math.floor((rowH-46)/24)));
- return {weeks,extended,visibleCount,rowMin:minRow};
+ return {weeks,currentWeeks,nextWeeks,extended,visibleCount,rowMin:minRow};
 }
 
 function renderWeekView(){
@@ -2664,12 +2706,12 @@ function renderEventPill(e,isMonthView=false,monthKey='',meta={}){
    return {startKey:sKey,endKey:safeEKey,multiDay:safeEKey>sKey};
   })();
   const col=meta?.col??-1;
-  const isWeekStart=col===0;
-  const isWeekEnd=col===6;
+  const isWeekStart=col===0||Boolean(meta?.rowStart);
+  const isWeekEnd=col===6||Boolean(meta?.rowEnd);
   const weekRowClass=multiDay?`${isWeekStart?' week-row-start':''}${isWeekEnd?' week-row-end':''}`:'';
   const segmentClass=multiDay?` multi-day-segment ${monthKey===startKey?'segment-start':monthKey===endKey?'segment-end':'segment-middle'}${weekRowClass}`:'';
   const startTimeKo=e.all_day?'':formatKoreanTime(e.start);
-  const showTitle=monthKey===startKey||!multiDay||col===0;
+  const showTitle=monthKey===startKey||!multiDay||isWeekStart;
   const showTime=(monthKey===startKey)&&Boolean(startTimeKo);
   return `<button draggable="true" class="event-pill ${eventColor}${segmentClass} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" aria-label="${esc(e.title)}" title="${esc(e.title)}${startTimeKo?` (${startTimeKo})`:''}">
    ${showTitle?`${renderTodoCheck(e)}<span class="event-title">${esc(e.title)}</span>${showTime?`<small class="event-pill-time">${startTimeKo}</small>`:''}`:''}
