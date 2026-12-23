@@ -27,6 +27,18 @@ rsync -avz --delete \
   --exclude 'node_modules' \
   --exclude '.git' \
   --exclude '.env' \
+  --exclude '.env.local' \
+  --exclude '.env.production' \
+  --exclude '/data/' \
+  --exclude 'gcp_service_key.json' \
+  --exclude '*.jks' \
+  --exclude '*.keystore' \
+  --exclude '*.pem' \
+  --exclude '*.p12' \
+  --exclude '*.p8' \
+  --exclude '*.key' \
+  --exclude '*.sqlite*' \
+  --exclude '*.dump' \
   --exclude '.DS_Store' \
   --exclude 'android' \
   --exclude 'docs' \
