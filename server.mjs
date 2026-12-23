@@ -24,6 +24,7 @@ import { createSyncEngine } from './caldav-sync.mjs';
 import { createCalendarMigration } from './calendar-migration.mjs';
 import {createCalendarMoveQueue} from './calendar-moves.mjs';
 import {hashPassword,verifyPassword,normalizeEmail,validEmail} from './local-auth.mjs';
+import {SESSION_TTL_MS,SESSION_TTL_SECONDS,shouldRenewSession} from './session-policy.mjs';
 import { parseEnvironment, getWeekRange, getMonthRange, renderSharedScheduleHtml } from './schedule-shares.mjs';
 import { ALLOWED_REACTION_EMOJIS, renderPollPageHtml, recordCalendarActivity } from './schedule-polls.mjs';
 import {
@@ -116,7 +117,14 @@ async function writeAccess(ident,user) {
  if(readOnly)fail(403,'읽기 전용 캘린더입니다. 기본 캘린더에 일정을 복사해 주세요.');
 }
 function cookie(name,value,age) { return `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${origin.startsWith('https:')?'; Secure':''}`; }
-async function signIn(res,id,name) { await run('INSERT INTO users(id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET updated_at=now()',id,name); const account=await one('SELECT status FROM users WHERE id=$1',id);if(account.status!=='ACTIVE')fail(403,'이용이 정지된 계정입니다.');const t=token(); await run('INSERT INTO sessions(token,user_id,expires) VALUES($1,$2,$3)',hash(t),id,Date.now()+604800000); res.setHeader('Set-Cookie',cookie('session',t,604800)); }
+async function signIn(res,id,name) { await run('INSERT INTO users(id,name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET updated_at=now()',id,name); const account=await one('SELECT status FROM users WHERE id=$1',id);if(account.status!=='ACTIVE')fail(403,'이용이 정지된 계정입니다.');const t=token(); await run('INSERT INTO sessions(token,user_id,expires) VALUES($1,$2,$3)',hash(t),id,Date.now()+SESSION_TTL_MS); res.setHeader('Set-Cookie',cookie('session',t,SESSION_TTL_SECONDS)); }
+async function renewSession(res,sessionToken,expires) {
+ if(!shouldRenewSession(expires))return;
+ try{
+  const renewed=await run('UPDATE sessions SET expires=$1 WHERE token=$2 AND expires>$3',Date.now()+SESSION_TTL_MS,hash(sessionToken),Date.now());
+  if(renewed.rowCount)res.setHeader('Set-Cookie',cookie('session',sessionToken,SESSION_TTL_SECONDS));
+ }catch(e){console.warn('Session renewal failed:',e.message);}
+}
 const providers = {
  google:{auth:'https://accounts.google.com/o/oauth2/v2/auth',token:'https://oauth2.googleapis.com/token',info:'https://openidconnect.googleapis.com/v1/userinfo',scope:'openid',calendarScope:`openid ${GOOGLE_CALENDAR_SCOPE} ${GOOGLE_CALENDAR_LIST_SCOPE}`,id:process.env.GOOGLE_CLIENT_ID,secret:process.env.GOOGLE_CLIENT_SECRET},
  kakao:{auth:'https://kauth.kakao.com/oauth/authorize',token:'https://kauth.kakao.com/oauth/token',info:'https://kapi.kakao.com/v2/user/me',scope:'profile_nickname',id:process.env.KAKAO_CLIENT_ID,secret:process.env.KAKAO_CLIENT_SECRET}
@@ -621,6 +629,7 @@ async function handleRequest(req,res){
  if (servePublicPage(req, res, p, origin)) return;
  const user=cookies.session?await one('SELECT users.*,sessions.expires FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=$1 AND expires>$2',hash(cookies.session),Date.now()):null;
  if(user?.status==='SUSPENDED') fail(403,'이용이 정지된 계정입니다.');
+ if(user&&p.startsWith('/api/'))await renewSession(res,cookies.session,user.expires);
  if(p==='/api/analytics/event'&&req.method==='POST'){
   const b=await body(req);
   const eventName=typeof b.event==='string'?b.event.trim():'';
