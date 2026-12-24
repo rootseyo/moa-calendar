@@ -1,6 +1,6 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261223-ux-fixes-v1';
-import { english, assigneeCopy } from './translations.js?v=20261223-ux-fixes-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-multiday-last-v1';
+import { english, assigneeCopy } from './translations.js?v=20261224-multiday-last-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
@@ -9,7 +9,7 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261223-ux-fixes-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-multiday-last-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -1470,7 +1470,8 @@ function getEventRange(e){
  return {startKey,endKey:safeEndKey,multiDay:safeEndKey>startKey};
 }
 
-function allocateWeekSlots(weekKeys,eventList=events){
+// Multi-day bars go below that week's single-day events, but stay within the visible rows.
+function allocateWeekSlots(weekKeys,eventList=events,visibleCount=Infinity){
  const weekStartKey=weekKeys[0];
  const weekEndKey=weekKeys[6];
 
@@ -1505,25 +1506,24 @@ function allocateWeekSlots(weekKeys,eventList=events){
 
  const colSlots=Array.from({length:7},()=>[]);
 
- for(const meta of eventMetas){
-  let slot=0;
-  while(true){
-   let conflict=false;
-   for(let c=meta.startCol;c<=meta.endCol;c++){
-    if(colSlots[c][slot]!==undefined&&colSlots[c][slot]!==null){
-     conflict=true;
-     break;
-    }
-   }
-   if(!conflict)break;
-   slot++;
-  }
+ const singlesPerDay=Array(7).fill(0),barsPerDay=Array(7).fill(0);
+ for(const {multiDay,startCol,endCol} of eventMetas){
+  for(let c=startCol;c<=endCol;c++)(multiDay?barsPerDay:singlesPerDay)[c]++;
+ }
 
-  for(let c=meta.startCol;c<=meta.endCol;c++){
-   while(colSlots[c].length<slot){
-    colSlots[c].push(null);
-   }
-   colSlots[c][slot]=meta.event;
+ // eventMetas lists multi-day events first, so single-day events fill the rows left above the bars.
+ for(const {event,multiDay,startCol,endCol} of eventMetas){
+  let slot=0;
+  if(multiDay){
+   const below=Math.max(...singlesPerDay.slice(startCol,endCol+1));
+   const lastVisible=Math.max(0,visibleCount-Math.max(...barsPerDay.slice(startCol,endCol+1)));
+   slot=Math.min(below,lastVisible);
+  }
+  while(colSlots.slice(startCol,endCol+1).some(slots=>slots[slot]))slot++;
+
+  for(let c=startCol;c<=endCol;c++){
+   while(colSlots[c].length<slot)colSlots[c].push(null);
+   colSlots[c][slot]=event;
   }
  }
 
@@ -2420,7 +2420,7 @@ function renderMonthView(){
     const {startKey,endKey}=getEventRange(e);
     return startKey<=rangeEnd&&endKey>=rangeStart;
    }):[];
-   weekAllocations.push(allocateWeekSlots(weekKeys,weekEvents));
+   weekAllocations.push(allocateWeekSlots(weekKeys,weekEvents,visibleCount));
   }
 
   const styleParts=[];

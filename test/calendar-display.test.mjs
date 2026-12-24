@@ -184,6 +184,25 @@ test('Wiki sits below Task Board and replaces both panel note editors',()=>{
  assert.doesNotMatch(source,/id="(?:month|date|general)-note-input"/);
 });
 
+test('month view puts multi-day events below single-day events without hiding them',()=>{
+ const helpers=source.slice(source.indexOf('function dayEvents('),source.indexOf('const dateLabel='));
+ const context=vm.createContext({events:[],compareEventsBySortOrder:(a,b)=>a.start.localeCompare(b.start),dateKey:d=>d.toISOString().slice(0,10)});
+ vm.runInContext(helpers,context);
+ const weekKeys=['2026-11-08','2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13','2026-11-14'];
+ const trip={id:'trip',start:'2026-11-09T09:00',end:'2026-11-11T18:00'};
+ const single=(id,hour)=>({id,start:`2026-11-10T${hour}:00`,end:`2026-11-10T${hour}:30`});
+ const ids=(events,visible)=>Array.from(context.allocateWeekSlots(weekKeys,events,visible),day=>Array.from(day,e=>e?.id??null));
+
+ const roomy=ids([trip,single('a','10'),single('b','11')],3);
+ assert.deepEqual(roomy[2],['a','b','trip']);
+ assert.deepEqual(roomy[1],[null,null,'trip']);
+
+ // A crowded day keeps the bar on the last visible row; the rest go behind "+N".
+ const crowded=ids([trip,single('a','10'),single('b','11'),single('c','12')],2);
+ assert.deepEqual(crowded[2],['a','trip','b','c']);
+ assert.deepEqual(crowded[3],[null,'trip']);
+});
+
 test('overlapping multi-day events maintain consistent horizontal slot alignment across days in month view',()=>{
  const helpers=source.slice(source.indexOf('function dayEvents('),source.indexOf('const dateLabel='));
  const pillFunc=source.slice(source.indexOf('function renderEventPill('),source.indexOf('function renderDayEventCard('));
