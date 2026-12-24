@@ -1,4 +1,4 @@
-import { japanese } from './japanese.js?v=20261208-share-links-v1';
+import { japanese } from './japanese.js?v=20261223-ux-fixes-v1';
 export const assigneeCopy = {
  ko: {
   assignee: '담당자', unassigned: '미배정', toggle: '담당자별 보기', timeline: '담당자별 일정',
@@ -406,6 +406,7 @@ export const english = {
  "이 달에 기억해 둘 내용을 적어주세요.": "Write something to remember for this month.",
  "이 날짜에 저장된 메모가 없어요.": "No note saved for this date.",
  "이 달에 저장된 메모가 없어요.": "No note saved for this month.",
+ "저장하지 않은 내용이 사라져요. 그래도 닫을까요?": "Your unsaved changes will be lost. Close anyway?",
  "이 일정을 삭제할까요?": "Delete this event?",
  "이 초대 링크를 취소할까요?": "Revoke this invite link?",
  "이 캘린더 보기": "Open this calendar",

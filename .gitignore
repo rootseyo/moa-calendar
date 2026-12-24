@@ -21,7 +21,7 @@ gcp_service_key.json
 *.key
 
 # 2. Local Database & Runtime Data
-data/
+/data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

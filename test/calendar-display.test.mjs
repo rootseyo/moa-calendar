@@ -50,14 +50,23 @@ test('mobile search opens with focus and closes with cleared results',()=>{
  context.setMobileSearchOpen(false);
  assert.equal(open,false);assert.equal(expanded,'false');assert.equal(focused,false);assert.equal(cleared,true);
 });
-test('right panel agenda shows only event titles and optional todo controls',()=>{
- const render=source.slice(source.indexOf('function renderAgendaItem('),source.indexOf('function renderSelectedDate('));
- const context=vm.createContext({esc:s=>String(s),renderTodoCheck:e=>e.is_todo?'<span data-todo-check="event"></span>':''});
+test('right panel agenda shows event titles, times and optional todo controls',()=>{
+ const render=source.slice(source.indexOf('function agendaTimeLabel('),source.indexOf('function renderSelectedDate('));
+ const context=vm.createContext({esc:s=>String(s),renderTodoCheck:e=>e.is_todo?'<span data-todo-check="event"></span>':'',locale:'ko',shiftDate:(key,days)=>new Date(Date.parse(key)+days*864e5).toISOString().slice(0,10)});
+ for(const name of ['formatKoreanTime','getEventRange']){const at=source.indexOf(`function ${name}(`);vm.runInContext(source.slice(at,source.indexOf('\n}',at)+2),context);}
  vm.runInContext(render,context);
+ const trip={id:'trip',title:'여행',start:'2026-12-29T09:00',end:'2026-12-31T18:30'};
+ assert.equal(context.agendaTimeLabel(trip,'2026-12-29'),'오전9시');
+ assert.equal(context.agendaTimeLabel(trip,'2026-12-30'),'하루 종일');
+ assert.equal(context.agendaTimeLabel(trip,'2026-12-31'),'~ 오후6시30분');
+ assert.equal(context.agendaTimeLabel({...trip,end:'2026-12-31T00:00'},'2026-12-30'),'하루 종일');
+ assert.equal(context.agendaTimeLabel({all_day:true,start:'2026-12-29T00:00',end:'2026-12-30T00:00'},'2026-12-29'),'하루 종일');
+ assert.equal(context.agendaTimeLabel({all_day:true,is_todo:true,start:'2026-12-29T00:00',end:'2026-12-30T00:00'},'2026-12-29'),'');
  for(const is_todo of [false,true]){
   const html=context.renderAgendaItem({id:'event',title:'회의 일정',category:'업무 분류',notes:'비공개 메모',start:'2026-10-15T09:00',end:'2026-10-15T10:00',is_todo});
   assert.match(html,/<strong>회의 일정<\/strong>/);
-  assert.doesNotMatch(html,/업무 분류|비공개 메모|09:00|10:00|agenda-category|agenda-time/);
+  assert.match(html,/<small class="agenda-item-time">오전9시<\/small>/);
+  assert.doesNotMatch(html,/업무 분류|비공개 메모|agenda-category/);
   assert.equal(html.includes('data-todo-check'),is_todo);
  }
 });
@@ -175,6 +184,25 @@ test('Wiki sits below Task Board and replaces both panel note editors',()=>{
  assert.doesNotMatch(source,/id="(?:month|date|general)-note-input"/);
 });
 
+test('month view puts multi-day events below single-day events without hiding them',()=>{
+ const helpers=source.slice(source.indexOf('function dayEvents('),source.indexOf('const dateLabel='));
+ const context=vm.createContext({events:[],compareEventsBySortOrder:(a,b)=>a.start.localeCompare(b.start),dateKey:d=>d.toISOString().slice(0,10)});
+ vm.runInContext(helpers,context);
+ const weekKeys=['2026-11-08','2026-11-09','2026-11-10','2026-11-11','2026-11-12','2026-11-13','2026-11-14'];
+ const trip={id:'trip',start:'2026-11-09T09:00',end:'2026-11-11T18:00'};
+ const single=(id,hour)=>({id,start:`2026-11-10T${hour}:00`,end:`2026-11-10T${hour}:30`});
+ const ids=(events,visible)=>Array.from(context.allocateWeekSlots(weekKeys,events,visible),day=>Array.from(day,e=>e?.id??null));
+
+ const roomy=ids([trip,single('a','10'),single('b','11')],3);
+ assert.deepEqual(roomy[2],['a','b','trip']);
+ assert.deepEqual(roomy[1],[null,null,'trip']);
+
+ // A crowded day keeps the bar on the last visible row; the rest go behind "+N".
+ const crowded=ids([trip,single('a','10'),single('b','11'),single('c','12')],2);
+ assert.deepEqual(crowded[2],['a','trip','b','c']);
+ assert.deepEqual(crowded[3],[null,'trip']);
+});
+
 test('overlapping multi-day events maintain consistent horizontal slot alignment across days in month view',()=>{
  const helpers=source.slice(source.indexOf('function dayEvents('),source.indexOf('const dateLabel='));
  const pillFunc=source.slice(source.indexOf('function renderEventPill('),source.indexOf('function renderDayEventCard('));
@@ -223,4 +251,73 @@ test('overlapping multi-day events maintain consistent horizontal slot alignment
  const sunPill=context.renderEventPill(crossWeekEv,true,'2026-11-08',{col:0});
  assert.match(sunPill,/week-row-start/);
  assert.match(sunPill,/연속 일정/);
+});
+
+test('extended month view breaks onto a new row with a next-month divider, including Saturday-to-Sunday transitions',()=>{
+ const helpers=source.slice(source.indexOf('function dayEvents('),source.indexOf('const dateLabel='));
+ const renderMonth=source.slice(source.indexOf('function renderMonthView('),source.indexOf('function isAssigneeView('));
+ const pillFunc=source.slice(source.indexOf('function renderEventPill('),source.indexOf('function renderDayEventCard('));
+ const makeContext=({year,monthIndex,extended=true,events=[]})=>{
+  const calEl={innerHTML:''};
+  const context=vm.createContext({
+   $:s=>s==='#calendar'?calEl:null,
+   month:new Date(year,monthIndex,1),
+   selected:`${year}-${String(monthIndex+1).padStart(2,'0')}-01`,
+   locale:'ko',
+   dayNames:['일','월','화','수','목','금','토'],
+   events,
+   selectedEvent:null,
+   lastMonthLayoutKey:'',
+   esc:s=>String(s),
+   dateKey:d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,
+   todayKey:()=>'2026-12-11',
+   getHoliday:()=>null,
+   noteDateMarker:()=>'',
+   renderWeatherBadge:()=>'',
+   renderLunarLabel:()=>'',
+   formatKoreanTime:()=>'',
+   renderTodoCheck:()=>'',
+   compareEventsBySortOrder:()=>0,
+   monthGridLayout:()=>extended
+    ?{weeks:11,currentWeeks:0,nextWeeks:0,extended:true,visibleCount:3,rowMin:100}
+    :{weeks:6,currentWeeks:6,nextWeeks:0,extended:false,visibleCount:2,rowMin:null},
+  });
+  vm.runInContext(helpers+renderMonth+pillFunc,context);
+  return {context,calEl};
+ };
+
+ // 1. Mid-week boundary: Dec 2026 (ends Thu 12/31) -> Jan 2027 (starts Fri 1/1)
+ const crossMonthEv={id:'ny',title:'연말연시',start:'2026-12-30T09:00',end:'2027-01-02T18:00',color:'blue'};
+ const dec=makeContext({year:2026,monthIndex:11,extended:true,events:[crossMonthEv]});
+ dec.context.renderMonthView();
+ const decHtml=dec.calEl.innerHTML;
+ assert.match(decHtml,/<div class="month-divider"[^>]*><span class="month-divider-label">1월<\/span><\/div>/);
+ const [beforeDivider,afterDivider]=decHtml.split(/<div class="month-divider"[^>]*>.*?<\/div>/);
+ assert.ok(beforeDivider.includes('data-date-cell="2026-12-31"'));
+ assert.ok(!beforeDivider.includes('data-date-cell="2027-01-01"'));
+ assert.ok(afterDivider.includes('data-date-cell="2027-01-01"'));
+ assert.ok(!afterDivider.includes('data-date-cell="2026-12-31"'));
+ // 2 trailing pad cells after Thu Dec 31 + 5 leading pad cells before Fri Jan 1 (first leading pad shows big "1")
+ assert.equal((beforeDivider.match(/class="day outside day-pad\b/g)||[]).length,2);
+ assert.equal((afterDivider.match(/class="day outside day-pad\b/g)||[]).length,5);
+ assert.match(afterDivider,/<div class="day outside day-pad day-pad-month" aria-hidden="true"><span class="month-big-number">1<\/span><\/div>/);
+ // Cross-month multi-day event cleanly closes on Dec 31 and restarts with title on Jan 1
+ const dec31Cell=beforeDivider.slice(beforeDivider.indexOf('data-date-cell="2026-12-31"'));
+ assert.match(dec31Cell,/week-row-end/);
+ const jan1Cell=afterDivider.slice(afterDivider.indexOf('data-date-cell="2027-01-01"'),afterDivider.indexOf('data-date-cell="2027-01-02"'));
+ assert.match(jan1Cell,/week-row-start/);
+ assert.match(jan1Cell,/연말연시/);
+
+ // 2. Saturday-to-Sunday boundary: Oct 2026 (ends Sat 10/31) -> Nov 2026 (starts Sun 11/1)
+ const oct=makeContext({year:2026,monthIndex:9,extended:true});
+ oct.context.renderMonthView();
+ const octHtml=oct.calEl.innerHTML;
+ assert.match(octHtml,/<div class="month-divider"[^>]*><span class="month-divider-label">11월<\/span><\/div>/);
+ assert.equal((octHtml.match(/day-pad/g)||[]).length,0);
+ assert.match(octHtml,/has-month-watermark[^"]*" data-date-cell="2026-11-01"[^>]*>\s*<span class="month-big-number is-watermark" aria-hidden="true">11<\/span>/);
+
+ // 3. Non-extended (mobile) view stays a single grid without a divider
+ const mobile=makeContext({year:2026,monthIndex:11,extended:false});
+ mobile.context.renderMonthView();
+ assert.doesNotMatch(mobile.calEl.innerHTML,/month-divider/);
 });

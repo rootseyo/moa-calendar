@@ -1,6 +1,6 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261210-reorder-v1';
-import { english, assigneeCopy } from './translations.js?v=20261210-reorder-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-multiday-last-v1';
+import { english, assigneeCopy } from './translations.js?v=20261224-multiday-last-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
@@ -9,6 +9,7 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-multiday-last-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -455,6 +456,7 @@ async function boot(){
     toast('캘린더에 참여했어요.');
    }catch(e){renderLogin(e.message,true);return;}
   }
+  linkPushToLogin();
   calendars=await api('/api/calendars');
   const migratedCount=await migrateSandboxEventsIfAny();
   const importedShare=await importPendingSharedScheduleIfAny();
@@ -805,7 +807,7 @@ const settingsSections={
  workspaces:{title:'워크스페이스 관리',description:'팀 멤버를 초대하고 관리자 · 멤버 · 게스트 역할을 관리하세요.'},
  calendar:{title:'캘린더 상세 설정',description:'캘린더 이름, 색상과 참여 권한을 관리하세요.'}
 };
-let settingsReturnPath='/';
+let settingsReturnPath='/',loginDevices=null;
 const isSettingsRoute=()=>/^\/settings(?:\/|$)/.test(location.pathname);
 const isSettingsPanel=section=>!$('#settings-page').hidden&&!$(`[data-settings-panel="${section}"]`).hidden;
 
@@ -846,6 +848,7 @@ function initializeSettingsPage(){
   e.currentTarget.setAttribute('aria-label',show?'앱 암호 숨기기':'앱 암호 표시');
  };
  initializePushSettings();
+ loginDevices=createLoginDevices({root:$('#login-devices-section'),api,toast,locale,esc});
 }
 
 function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
@@ -877,6 +880,7 @@ function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
   switchIntegrationTab('icloud');loadCalendarIntegrations();
  }
  if(section==='account'){
+  loginDevices?.load();
   renderMobileProfile();updateWeatherSettingsUI();$('#profile-name-input').value=me.user.name;$('#profile-name-error').textContent='';
  }
  if(section==='google')prepareGoogleImport();
@@ -1336,7 +1340,7 @@ function syncCalendarStreams(){
    if(isPrimary){
     connection=stream;
     stream.addEventListener('access-revoked',()=>{if(deletingCalendarId===calId){stream.close();return;}if(current?.id===calId)denyCalendarAccess('이 캘린더의 참여 권한이 해제됐어요.');else stream.close();});
-    stream.addEventListener('session-ended',()=>{if(current?.id===calId)denyCalendarAccess('관리자가 이 기기의 세션을 종료했어요. 다시 로그인해 주세요.');else stream.close();});
+    stream.addEventListener('session-ended',e=>{let reason='';try{reason=JSON.parse(e.data).reason;}catch{}if(current?.id===calId)denyCalendarAccess(reason==='device-logout'?remoteLogoutMessage(locale):'관리자가 이 기기의 세션을 종료했어요. 다시 로그인해 주세요.');else stream.close();});
     stream.addEventListener('event-collab',()=>{
      if(typeof loadCalendarActivities==='function')loadCalendarActivities().catch(()=>{});
      if(editing&&$('#event-dialog')?.open&&typeof loadEventCollaboration==='function')loadEventCollaboration(editing.id).catch(()=>{});
@@ -1466,7 +1470,8 @@ function getEventRange(e){
  return {startKey,endKey:safeEndKey,multiDay:safeEndKey>startKey};
 }
 
-function allocateWeekSlots(weekKeys,eventList=events){
+// Multi-day bars go below that week's single-day events, but stay within the visible rows.
+function allocateWeekSlots(weekKeys,eventList=events,visibleCount=Infinity){
  const weekStartKey=weekKeys[0];
  const weekEndKey=weekKeys[6];
 
@@ -1501,25 +1506,24 @@ function allocateWeekSlots(weekKeys,eventList=events){
 
  const colSlots=Array.from({length:7},()=>[]);
 
- for(const meta of eventMetas){
-  let slot=0;
-  while(true){
-   let conflict=false;
-   for(let c=meta.startCol;c<=meta.endCol;c++){
-    if(colSlots[c][slot]!==undefined&&colSlots[c][slot]!==null){
-     conflict=true;
-     break;
-    }
-   }
-   if(!conflict)break;
-   slot++;
-  }
+ const singlesPerDay=Array(7).fill(0),barsPerDay=Array(7).fill(0);
+ for(const {multiDay,startCol,endCol} of eventMetas){
+  for(let c=startCol;c<=endCol;c++)(multiDay?barsPerDay:singlesPerDay)[c]++;
+ }
 
-  for(let c=meta.startCol;c<=meta.endCol;c++){
-   while(colSlots[c].length<slot){
-    colSlots[c].push(null);
-   }
-   colSlots[c][slot]=meta.event;
+ // eventMetas lists multi-day events first, so single-day events fill the rows left above the bars.
+ for(const {event,multiDay,startCol,endCol} of eventMetas){
+  let slot=0;
+  if(multiDay){
+   const below=Math.max(...singlesPerDay.slice(startCol,endCol+1));
+   const lastVisible=Math.max(0,visibleCount-Math.max(...barsPerDay.slice(startCol,endCol+1)));
+   slot=Math.min(below,lastVisible);
+  }
+  while(colSlots.slice(startCol,endCol+1).some(slots=>slots[slot]))slot++;
+
+  for(let c=startCol;c<=endCol;c++){
+   while(colSlots[c].length<slot)colSlots[c].push(null);
+   colSlots[c][slot]=event;
   }
  }
 
@@ -1692,6 +1696,17 @@ async function subscribeToPush() {
  }
  await api('/api/push/subscribe', 'POST', { subscription: sub });
  return sub;
+}
+
+// Keep this browser's push subscription tied to the current login, and drop it when the server no longer has it
+// (e.g. this device was signed out from another device) so the notification switch shows the real state.
+async function linkPushToLogin() {
+ try {
+  const sub = await getPushSubscription();
+  if (!sub) return;
+  const { registered } = await api('/api/push/link', 'POST', { endpoint: sub.endpoint });
+  if (!registered) await sub.unsubscribe();
+ } catch (e) { console.warn('Push link failed:', e.message); }
 }
 
 async function unsubscribeFromPush() {
@@ -2059,9 +2074,17 @@ function renderCalendar(){
  renderCalendarTzBadge();
 }
 
-function renderAgendaItem(e){
+// Time shown beside a title in the selected-date list; multi-day events show what applies to that date.
+function agendaTimeLabel(e,key){
+ if(e.all_day)return e.is_todo?'':'하루 종일';
+ const {startKey,endKey,multiDay}=getEventRange(e);
+ if(multiDay&&key>startKey)return key===endKey&&e.end.slice(0,10)===key?`~ ${formatKoreanTime(e.end)}`:'하루 종일';
+ return formatKoreanTime(e.start);
+}
+function renderAgendaItem(e,key=e.start.slice(0,10)){
  const eventColor=esc(e.color||'sage');
- return `<button class="agenda-item ${eventColor} ${e.is_todo?'is-todo has-todo':''} ${e.completed?'is-completed':''} ${e.is_cancelled?'is-cancelled':''}" data-agenda="${esc(e.id)}"><div class="todo-detail-line">${renderTodoCheck(e,'agenda-todo-check')}<strong>${esc(e.title)}</strong></div></button>`;
+ const time=agendaTimeLabel(e,key);
+ return `<button class="agenda-item ${eventColor} ${e.is_todo?'is-todo has-todo':''} ${e.completed?'is-completed':''} ${e.is_cancelled?'is-cancelled':''}" data-agenda="${esc(e.id)}"><div class="todo-detail-line">${renderTodoCheck(e,'agenda-todo-check')}<strong>${esc(e.title)}</strong>${time?`<small class="agenda-item-time">${esc(time)}</small>`:''}</div></button>`;
 }
 
 function renderSelectedDate(){
@@ -2072,7 +2095,7 @@ function renderSelectedDate(){
  const items=dayEvents(selected);
  $('#agenda-count').textContent=`${items.length}개의 일정이 있어요`;
  $('#mobile-agenda-summary').textContent=`${dateLabel(d)}${holiday?` (${holiday})`:''} · ${items.length} ${locale==='en'?'events':'개 일정'}`;
- $('#agenda-list').innerHTML=items.length?items.map(renderAgendaItem).join(''):`<div class="empty-agenda">${emptyIcon}<p>아직 일정이 없어요.<br>새로운 약속을 더해보세요.</p></div>`;
+ $('#agenda-list').innerHTML=items.length?items.map(e=>renderAgendaItem(e,selected)).join(''):`<div class="empty-agenda">${emptyIcon}<p>아직 일정이 없어요.<br>새로운 약속을 더해보세요.</p></div>`;
  document.querySelectorAll('[data-agenda]').forEach(b=>b.onclick=e=>{
   if(e.target.closest('[data-todo-check]'))return;
   openEvent(events.find(ev=>ev.id===b.dataset.agenda));
@@ -2371,61 +2394,99 @@ function renderMonthView(){
  const layout=monthGridLayout();
  lastMonthLayoutKey=`${layout.weeks}:${layout.visibleCount}`;
  const visibleCount=layout.visibleCount;
+ const currentFirst=new Date(month.getFullYear(),month.getMonth(),1);
  const nextMonth=new Date(month.getFullYear(),month.getMonth()+1,1);
- const start=new Date(month.getFullYear(),month.getMonth(),1-new Date(month.getFullYear(),month.getMonth(),1).getDay());
- const days=Array.from({length:layout.weeks*7},(_,i)=>{
-  const d=new Date(start);
-  d.setDate(start.getDate()+i);
-  const key=dateKey(d);
-  return {d,key,items:dayEvents(key),holiday:getHoliday(key)};
- });
+ const todayKeyStr=todayKey();
 
- const weekAllocations=[];
- for(let w=0;w<layout.weeks;w++){
-  const weekKeys=days.slice(w*7,w*7+7).map(day=>day.key);
-  weekAllocations.push(allocateWeekSlots(weekKeys));
+ const renderGridSection=(targetMonth,weekCount,{inNextMonth=false,padBefore=null,padAfter=null,extraClass=''}={})=>{
+  const first=new Date(targetMonth.getFullYear(),targetMonth.getMonth(),1);
+  const start=new Date(first.getFullYear(),first.getMonth(),1-first.getDay());
+  const days=Array.from({length:weekCount*7},(_,i)=>{
+   const d=new Date(start);
+   d.setDate(start.getDate()+i);
+   const key=dateKey(d);
+   const isPad=(padBefore&&d<padBefore)||(padAfter&&d>=padAfter);
+   return {d,key,isPad,items:isPad?[]:dayEvents(key),holiday:isPad?null:getHoliday(key)};
+  });
+
+  const weekAllocations=[];
+  for(let w=0;w<weekCount;w++){
+   const weekDays=days.slice(w*7,w*7+7);
+   const weekKeys=weekDays.map(day=>day.key);
+   const activeDays=weekDays.filter(day=>!day.isPad);
+   const rangeStart=activeDays[0]?.key;
+   const rangeEnd=activeDays[activeDays.length-1]?.key;
+   const weekEvents=rangeStart&&rangeEnd?events.filter(e=>{
+    const {startKey,endKey}=getEventRange(e);
+    return startKey<=rangeEnd&&endKey>=rangeStart;
+   }):[];
+   weekAllocations.push(allocateWeekSlots(weekKeys,weekEvents,visibleCount));
+  }
+
+  const styleParts=[];
+  if(layout.rowMin)styleParts.push(`--month-row-min:${layout.rowMin}px`);
+  if(layout.extended)styleParts.push(`flex:${weekCount} 0 auto`);
+  const styleAttr=styleParts.length?` style="${styleParts.join(';')}"`:'';
+
+  const monthNumber=targetMonth.getMonth()+1;
+  return `<div class="month-grid ${layout.extended?'is-extended':''} ${extraClass}"${styleAttr}>${days.map((day,i)=>{
+   if(day.isPad){
+    if(inNextMonth&&i===0)return `<div class="day outside day-pad day-pad-month" aria-hidden="true"><span class="month-big-number">${monthNumber}</span></div>`;
+    return '<div class="day outside day-pad" aria-hidden="true"></div>';
+   }
+   const {d,key,items,holiday}=day;
+   const col=i%7;
+   const weekIndex=Math.floor(i/7);
+   const daySlots=weekAllocations[weekIndex][col]||[];
+
+   let trimmed=[...daySlots];
+   while(trimmed.length>0&&!trimmed[trimmed.length-1])trimmed.pop();
+
+   let visibleSlots=trimmed.slice(0,visibleCount);
+   while(visibleSlots.length>0&&!visibleSlots[visibleSlots.length-1])visibleSlots.pop();
+
+   const renderedEvents=visibleSlots.filter(Boolean);
+   const hiddenCount=items.length-renderedEvents.length;
+   const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
+   const isTargetMonth=d.getMonth()===targetMonth.getMonth()&&d.getFullYear()===targetMonth.getFullYear();
+   const isOutside=!isTargetMonth;
+   const isNextMonthDay=inNextMonth&&isTargetMonth;
+   const showWeather=!isOutside&&key>=todayKeyStr;
+   const rowStart=col===0||(col>0&&days[i-1].isPad);
+   const rowEnd=col===6||(col<6&&days[i+1].isPad);
+   const showMonthWatermark=inNextMonth&&i===0;
+
+   return `<div class="day ${isOutside?'outside':''} ${isNextMonthDay?'next-month':''} ${showMonthWatermark?'has-month-watermark':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
+    ${showMonthWatermark?`<span class="month-big-number is-watermark" aria-hidden="true">${monthNumber}</span>`:''}
+    <div class="day-header-row">
+     <div class="calendar-date-pair">
+      <button class="day-number ${key===todayKeyStr?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
+      ${showWeather?renderWeatherBadge(key,'month'):''}
+     </div>
+     <div class="calendar-date-detail">
+      ${isOutside?'':renderLunarLabel(key,'month')}
+      ${holiday?`<span class="day-holiday-name" title="${esc(holiday)}">${esc(holiday)}</span>`:''}
+     </div>
+    </div>
+    <div class="day-events">
+      ${visibleSlots.map(e=>e?renderEventPill(e,true,key,{col,rowStart,rowEnd}):'<div class="event-pill-spacer" aria-hidden="true"></div>').join('')}
+      ${hiddenCount>0?`<button class="more-events" data-date="${key}" aria-label="${key}의 모든 일정 보기">+${hiddenCount}개</button>`:''}
+    </div>
+   </div>`;
+  }).join('')}</div>`;
+ };
+
+ const weekdaysHtml=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div>`;
+ if(!layout.extended){
+  $('#calendar').innerHTML=`${weekdaysHtml}${renderGridSection(month,layout.weeks)}`;
+  return;
  }
 
- const todayKeyStr=todayKey();
- $('#calendar').innerHTML=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div><div class="month-grid ${layout.extended?'is-extended':''}"${layout.rowMin?` style="--month-row-min:${layout.rowMin}px"`:''}>${days.map((day,i)=>{
-  const {d,key,items,holiday}=day;
-  const col=i%7;
-  const weekIndex=Math.floor(i/7);
-  const daySlots=weekAllocations[weekIndex][col]||[];
-
-  let trimmed=[...daySlots];
-  while(trimmed.length>0&&!trimmed[trimmed.length-1])trimmed.pop();
-
-  let visibleSlots=trimmed.slice(0,visibleCount);
-  while(visibleSlots.length>0&&!visibleSlots[visibleSlots.length-1])visibleSlots.pop();
-
-  const renderedEvents=visibleSlots.filter(Boolean);
-  const hiddenCount=items.length-renderedEvents.length;
-  const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
-  const inNextMonth=layout.extended&&d.getMonth()===nextMonth.getMonth()&&d.getFullYear()===nextMonth.getFullYear();
-  const isOutside=d.getMonth()!==month.getMonth()&&!inNextMonth;
-  const monthStartLabel=inNextMonth&&d.getDate()===1?`<span class="month-start-label">${esc(d.toLocaleDateString(locale,{month:'short'}))}</span>`:'';
-  // Weather only for today/future days in this month; lunar dates only for this month (less noise per cell)
-  const showWeather=!isOutside&&key>=todayKeyStr;
-
-  return `<div class="day ${isOutside?'outside':''} ${inNextMonth?'next-month':''} ${monthStartLabel?'month-first':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
-   <div class="day-header-row">
-    <div class="calendar-date-pair">
-     <button class="day-number ${key===todayKeyStr?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
-     ${monthStartLabel}
-     ${showWeather?renderWeatherBadge(key,'month'):''}
-    </div>
-    <div class="calendar-date-detail">
-     ${isOutside?'':renderLunarLabel(key,'month')}
-     ${holiday?`<span class="day-holiday-name" title="${esc(holiday)}">${esc(holiday)}</span>`:''}
-    </div>
-   </div>
-   <div class="day-events">
-     ${visibleSlots.map(e=>e?renderEventPill(e,true,key,{col}):'<div class="event-pill-spacer" aria-hidden="true"></div>').join('')}
-     ${hiddenCount>0?`<button class="more-events" data-date="${key}" aria-label="${key}의 모든 일정 보기">+${hiddenCount}개</button>`:''}
-   </div>
-  </div>`;
- }).join('')}</div>`;
+ const currentWeeks=layout.currentWeeks||Math.ceil((currentFirst.getDay()+new Date(month.getFullYear(),month.getMonth()+1,0).getDate())/7);
+ const nextWeeks=layout.nextWeeks||Math.ceil((nextMonth.getDay()+new Date(nextMonth.getFullYear(),nextMonth.getMonth()+1,0).getDate())/7);
+ const nextMonthLabel=nextMonth.toLocaleDateString(locale,{month:'long'});
+ const dividerHtml=`<div class="month-divider" role="heading" aria-level="3"><span class="month-divider-label">${esc(nextMonthLabel)}</span></div>`;
+ $('#calendar').innerHTML=`${weekdaysHtml}${renderGridSection(month,currentWeeks,{padAfter:nextMonth,extraClass:'is-current-month'})}${dividerHtml}${renderGridSection(nextMonth,nextWeeks,{inNextMonth:true,padBefore:nextMonth,extraClass:'is-next-month'})}`;
 }
 
 function isAssigneeView(){
@@ -2511,9 +2572,12 @@ window.addEventListener('resize',()=>{
 // tall screens and keep a readable minimum height (the column scrolls) on shorter ones.
 function monthGridLayout(){
  const first=new Date(month.getFullYear(),month.getMonth(),1);
+ const nextFirst=new Date(month.getFullYear(),month.getMonth()+1,1);
  const daysIn=offset=>new Date(month.getFullYear(),month.getMonth()+offset+1,0).getDate();
- const extendedWeeks=Math.ceil((first.getDay()+daysIn(0)+daysIn(1))/7);
- const fallback={weeks:6,extended:false,visibleCount:mobileCalendar.matches?2:3,rowMin:null};
+ const currentWeeks=Math.ceil((first.getDay()+daysIn(0))/7);
+ const nextWeeks=Math.ceil((nextFirst.getDay()+daysIn(1))/7);
+ const extendedWeeks=currentWeeks+nextWeeks;
+ const fallback={weeks:6,currentWeeks:6,nextWeeks:0,extended:false,visibleCount:mobileCalendar.matches?2:3,rowMin:null};
  if(!fillCalendar.matches)return fallback;
  const section=document.querySelector('.calendar-section'),cal=$('#calendar');
  if(!section||!cal)return fallback;
@@ -2522,12 +2586,13 @@ function monthGridLayout(){
  const footer=section.querySelector('.calendar-footer');
  const footerH=footer?footer.getBoundingClientRect().height+8:0;
  const padBottom=parseFloat(getComputedStyle(section).paddingBottom)||0;
- const available=secRect.top+section.clientHeight-calTop-footerH-padBottom-40;
+ const dividerH=40;
+ const available=secRect.top+section.clientHeight-calTop-footerH-padBottom-40-dividerH;
  const minRow=100;
  const weeks=extendedWeeks,extended=true;
  const rowH=Math.max(minRow,available/weeks);
  const visibleCount=Math.min(8,Math.max(2,Math.floor((rowH-46)/24)));
- return {weeks,extended,visibleCount,rowMin:minRow};
+ return {weeks,currentWeeks,nextWeeks,extended,visibleCount,rowMin:minRow};
 }
 
 function renderWeekView(){
@@ -2664,12 +2729,12 @@ function renderEventPill(e,isMonthView=false,monthKey='',meta={}){
    return {startKey:sKey,endKey:safeEKey,multiDay:safeEKey>sKey};
   })();
   const col=meta?.col??-1;
-  const isWeekStart=col===0;
-  const isWeekEnd=col===6;
+  const isWeekStart=col===0||Boolean(meta?.rowStart);
+  const isWeekEnd=col===6||Boolean(meta?.rowEnd);
   const weekRowClass=multiDay?`${isWeekStart?' week-row-start':''}${isWeekEnd?' week-row-end':''}`:'';
   const segmentClass=multiDay?` multi-day-segment ${monthKey===startKey?'segment-start':monthKey===endKey?'segment-end':'segment-middle'}${weekRowClass}`:'';
   const startTimeKo=e.all_day?'':formatKoreanTime(e.start);
-  const showTitle=monthKey===startKey||!multiDay||col===0;
+  const showTitle=monthKey===startKey||!multiDay||isWeekStart;
   const showTime=(monthKey===startKey)&&Boolean(startTimeKo);
   return `<button draggable="true" class="event-pill ${eventColor}${segmentClass} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" aria-label="${esc(e.title)}" title="${esc(e.title)}${startTimeKo?` (${startTimeKo})`:''}">
    ${showTitle?`${renderTodoCheck(e)}<span class="event-title">${esc(e.title)}</span>${showTime?`<small class="event-pill-time">${startTimeKo}</small>`:''}`:''}
@@ -2831,10 +2896,23 @@ async function moveSelectedEventOrder(evObj,delta){
  await saveEventReorder(calId,nextIds);
 }
 
+// On phones the selected date's events sit below the month grid. Bring up as much of the list
+// as fits while the tapped week stays visible under the sticky toolbar.
+function revealMobileAgenda(){
+ if(!mobileCalendar.matches||viewMode!=='month')return;
+ const cell=document.querySelector(`[data-date-cell="${selected}"]`),agenda=$('#agenda-list')?.closest('.agenda');
+ if(!cell||!agenda)return;
+ const top=document.querySelector('.calendar-toolbar')?.offsetHeight||0;
+ const covers=[...document.querySelectorAll('.mobile-bottom-nav,.site-footer,#mobile-create-event')].map(el=>el.getBoundingClientRect()).filter(r=>r.height);
+ const bottom=Math.min(window.innerHeight,...covers.map(r=>r.top));
+ const distance=Math.min(agenda.getBoundingClientRect().bottom-bottom,cell.getBoundingClientRect().top-top-4);
+ if(distance>0)window.scrollBy({top:distance,behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+}
+
 function attachEventInteractions(){
- const selectDate=key=>{
+ const selectDate=(key,reveal=true)=>{
   selected=key;
-  if(mobileCalendar.matches){renderCalendar();return;}
+  if(mobileCalendar.matches){renderCalendar();if(reveal)revealMobileAgenda();return;}
   document.querySelectorAll('[data-date-cell]').forEach(cell=>{
    cell.classList.toggle('selected',cell.classList.contains('day')&&cell.dataset.dateCell===key);
    cell.classList.toggle('is-selected',cell.classList.contains('week-col')&&cell.dataset.dateCell===key);
@@ -2843,8 +2921,9 @@ function attachEventInteractions(){
   renderSelectedDate();
  };
  document.querySelectorAll('[data-date]').forEach(button=>button.onclick=e=>{
-  e.stopPropagation();selectDate(button.dataset.date);
-  if(mobileCalendar.matches&&button.classList.contains('more-events'))$('#details-panel').scrollIntoView({block:'start'});
+  const showAll=button.classList.contains('more-events');
+  e.stopPropagation();selectDate(button.dataset.date,!showAll);
+  if(mobileCalendar.matches&&showAll)$('#details-panel').scrollIntoView({block:'start'});
  });
  document.querySelectorAll('[data-date-cell]').forEach(cell=>{
   cell.onclick=e=>{
@@ -3601,6 +3680,7 @@ function openEvent(event,defaultStart,defaultEnd,copying=false){
    setEventFormExpanded(next);
   };
  }
+ if(typeof rememberEventForm==='function')rememberEventForm();
  dlg.showModal();
  dlg.scrollTop=0;
  if(!event&&!readonly)f.elements.title.focus({preventScroll:true});
@@ -3610,9 +3690,36 @@ $('#event-dialog').addEventListener('click',e=>{
  if(e.target!==e.currentTarget)return;
  const rect=e.currentTarget.getBoundingClientRect();
  const isInDialog=rect.top<=e.clientY&&e.clientY<=rect.bottom&&rect.left<=e.clientX&&e.clientX<=rect.right;
- if(!isInDialog){
-  e.currentTarget.close();
- }
+ if(!isInDialog)closeEventDialog();
+});
+
+// Closing the event dialog without saving asks first when something was entered.
+let savedEventForm='',eventAssigneeTouched=false;
+function eventFormState(){
+ // The assignee list loads after the dialog opens, so its changes are tracked by the user's own input instead.
+ return JSON.stringify([...new FormData($('#event-form'))].filter(([name])=>name!=='assignee_id'));
+}
+function rememberEventForm(){
+ savedEventForm=eventFormState();eventAssigneeTouched=false;
+ $('#event-comment-input').value='';
+}
+function eventFormIsDirty(){
+ return eventAssigneeTouched||Boolean($('#event-comment-input').value.trim())||eventFormState()!==savedEventForm;
+}
+function confirmEventDiscard(){
+ return $('#event-form').dataset.saving==='true'||!eventFormIsDirty()||confirm(translateMessage('저장하지 않은 내용이 사라져요. 그래도 닫을까요?'));
+}
+function closeEventDialog(){
+ if(confirmEventDiscard())$('#event-dialog').close();
+}
+$('#event-form').elements.assignee_id.addEventListener('change',()=>{eventAssigneeTouched=true;});
+$('#event-dialog').addEventListener('keydown',e=>{
+ // Browsers close on a repeated Escape without a cancelable event, so handle the key itself.
+ if(e.key!=='Escape'||e.isComposing||e.defaultPrevented)return;
+ e.preventDefault();e.stopPropagation();closeEventDialog();
+});
+$('#event-dialog').addEventListener('cancel',e=>{
+ if(e.target===e.currentTarget&&!confirmEventDiscard())e.preventDefault();
 });
 
 $('#event-form').onsubmit=async e=>{
@@ -3678,7 +3785,7 @@ $('#event-form').onsubmit=async e=>{
  finally{f.dataset.saving='false';submit.disabled=false;submit.textContent=submitText;}
 };
 
-$('#copy-event').onclick=e=>{e.stopPropagation();if(editing){const source={...editing};$('#event-dialog').close();openEvent(source,null,null,true);}};
+$('#copy-event').onclick=e=>{e.stopPropagation();if(editing&&confirmEventDiscard()){const source={...editing};$('#event-dialog').close();openEvent(source,null,null,true);}};
 
 $('#delete-event').onclick=()=>{
  if(editing)deleteEventById(editing);
@@ -4037,7 +4144,7 @@ $('#revoke-invites').onclick=async()=>{
  }catch(e){$('#share-dialog .form-error').textContent=e.message;}
 };
 
-document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>{const dialog=b.closest('dialog');if(dialog.id==='event-dialog')closeEventDialog();else dialog.close();});
 
 function openFeedbackDialog(){
  const dialog=$('#feedback-dialog');
@@ -4772,7 +4879,7 @@ async function denyCalendarAccess(message){
  closeSettingsPage();revealCalendar();
  connection?.close();connection=null;
  connected=false;events=[];sessions=[];current=null;calendars=[];dateNotes.clear();monthNotes.clear();wiki=null;wikiPostsState=null;notesRequest++;monthNotesRequest++;
- selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;
+ selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;loginDevices?.clear();
  assigneeRosters.clear();assigneeFormRequest++;showAssigneeLanes=false;laneScrollKey='';
  document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
  document.querySelectorAll('dialog form,#settings-page form').forEach(form=>form.reset());

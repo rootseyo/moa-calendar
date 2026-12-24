@@ -7,8 +7,8 @@ import {
   projectEventToTimeZone,
 } from './public/timezone.js';
 
-export function parseEnvironment(ua = '') {
-  if (!ua || typeof ua !== 'string') return '알 수 없는 환경';
+export function detectEnvironment(ua = '') {
+  if (!ua || typeof ua !== 'string') return { device: '', os: '', browser: '' };
   let device = '데스크톱', os = '', browser = '', inApp = '';
 
   if (/iPhone/i.test(ua)) { device = '모바일'; os = 'iPhone'; }
@@ -31,7 +31,12 @@ export function parseEnvironment(ua = '') {
   else if (/Firefox\//i.test(ua)) browser = 'Firefox';
   else browser = '웹 브라우저';
 
-  return [device, os, browser].filter(Boolean).join(' · ');
+  return { device, os, browser };
+}
+
+export function parseEnvironment(ua = '') {
+  const { device, os, browser } = detectEnvironment(ua);
+  return [device, os, browser].filter(Boolean).join(' · ') || '알 수 없는 환경';
 }
 
 export function getWeekRange(dateStr) {
