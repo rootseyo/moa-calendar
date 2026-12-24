@@ -1,6 +1,6 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-month-scroll-v1';
-import { english, assigneeCopy } from './translations.js?v=20261224-month-scroll-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261225-mcp-v1';
+import { english, assigneeCopy } from './translations.js?v=20261225-mcp-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
@@ -9,8 +9,9 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-month-scroll-v1';
-import { initMonthScroll } from './month-scroll.js?v=20261224-month-scroll-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261225-mcp-v1';
+import { createAiConnections } from './ai-connections.js?v=20261225-mcp-v1';
+import { initMonthScroll } from './month-scroll.js?v=20261225-mcp-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -808,7 +809,7 @@ const settingsSections={
  workspaces:{title:'워크스페이스 관리',description:'팀 멤버를 초대하고 관리자 · 멤버 · 게스트 역할을 관리하세요.'},
  calendar:{title:'캘린더 상세 설정',description:'캘린더 이름, 색상과 참여 권한을 관리하세요.'}
 };
-let settingsReturnPath='/',loginDevices=null;
+let settingsReturnPath='/',loginDevices=null,aiConnections=null;
 const isSettingsRoute=()=>/^\/settings(?:\/|$)/.test(location.pathname);
 const isSettingsPanel=section=>!$('#settings-page').hidden&&!$(`[data-settings-panel="${section}"]`).hidden;
 
@@ -850,6 +851,7 @@ function initializeSettingsPage(){
  };
  initializePushSettings();
  loginDevices=createLoginDevices({root:$('#login-devices-section'),api,toast,locale,esc});
+ aiConnections=createAiConnections({root:$('#ai-connections-section'),api,toast,locale,esc});
 }
 
 function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
@@ -881,7 +883,7 @@ function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
   switchIntegrationTab('icloud');loadCalendarIntegrations();
  }
  if(section==='account'){
-  loginDevices?.load();
+  loginDevices?.load();aiConnections?.load();
   renderMobileProfile();updateWeatherSettingsUI();$('#profile-name-input').value=me.user.name;$('#profile-name-error').textContent='';
  }
  if(section==='google')prepareGoogleImport();
@@ -4893,7 +4895,7 @@ async function denyCalendarAccess(message){
  closeSettingsPage();revealCalendar();
  connection?.close();connection=null;
  connected=false;events=[];sessions=[];current=null;calendars=[];dateNotes.clear();monthNotes.clear();wiki=null;wikiPostsState=null;notesRequest++;monthNotesRequest++;
- selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;loginDevices?.clear();
+ selectedEvent=null;copiedEvent=null;dragEvent=null;editing=null;managedCalendar=null;loginDevices?.clear();aiConnections?.clear();
  assigneeRosters.clear();assigneeFormRequest++;showAssigneeLanes=false;laneScrollKey='';
  document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
  document.querySelectorAll('dialog form,#settings-page form').forEach(form=>form.reset());

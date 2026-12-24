@@ -1,5 +1,7 @@
 import { handleWikiPosts } from './wiki-posts.mjs';
 import http from 'node:http';
+import { createInternalApi, handleMcp } from './mcp-server.mjs';
+import { createMcpToken, listMcpTokens, revokeMcpToken } from './mcp-tokens.mjs';
 import { db, query, transaction } from './db.mjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { servePublicPage } from './public-pages.mjs';
@@ -336,6 +338,9 @@ async function serveCustomerLink({req,res,url,token:linkToken,part}){
  return true;
 }
 const validText = (v,max=100) => typeof v==='string' && v.trim().length>0 && v.length<=max;
+// MCP tools call this same handler in-process as the token's owner. A Symbol key cannot come from an HTTP client.
+const INTERNAL_USER=Symbol('internal user');
+const internalApi=createInternalApi({handle:(req,res)=>handleRequest(req,res),userKey:INTERNAL_USER,origin});
 async function handleRequest(req,res){
  const url=new URL(req.url,origin), p=url.pathname;
  const cookies=Object.fromEntries((req.headers.cookie||'').split(';').map(s=>s.trim().split('=')));
@@ -345,6 +350,8 @@ async function handleRequest(req,res){
  const analyticsHost=process.env.ANALYTICS_ENDPOINT?(()=>{try{return new URL(process.env.ANALYTICS_ENDPOINT).origin;}catch{return '';}})():'';
  res.setHeader('Content-Security-Policy',`default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://static.cloudflareinsights.com; connect-src 'self' ${analyticsHost?analyticsHost+' ':''}https://api.open-meteo.com https://geocoding-api.open-meteo.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
  try{
+ // Authenticated by bearer token, never by cookies, so it sits before the same-origin check.
+ if(p==='/mcp')return await handleMcp({req,res,origin,one,all,run,body,apiFor:internalApi});
  if(!['GET','HEAD'].includes(req.method) && req.headers.origin!==origin) fail(403,'허용되지 않은 요청 출처입니다.');
  if (p.startsWith('/api/') || p.startsWith('/auth/')) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
  if(p==='/api/health'){
@@ -633,9 +640,9 @@ async function handleRequest(req,res){
   if (servePublicPage(req, res, p, origin, inviteMeta)) return;
  }
  if (servePublicPage(req, res, p, origin)) return;
- const user=cookies.session?await one('SELECT users.*,sessions.expires,sessions.last_used_at AS session_last_used_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=$1 AND expires>$2',hash(cookies.session),Date.now()):null;
+ const user=req[INTERNAL_USER]||(cookies.session?await one('SELECT users.*,sessions.expires,sessions.last_used_at AS session_last_used_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=$1 AND expires>$2',hash(cookies.session),Date.now()):null);
  if(user?.status==='SUSPENDED') fail(403,'이용이 정지된 계정입니다.');
- if(user&&p.startsWith('/api/'))await renewSession(req,res,cookies.session,user);
+ if(user&&cookies.session&&p.startsWith('/api/'))await renewSession(req,res,cookies.session,user);
  if(p==='/api/analytics/event'&&req.method==='POST'){
   const b=await body(req);
   const eventName=typeof b.event==='string'?b.event.trim():'';
@@ -916,6 +923,13 @@ async function handleRequest(req,res){
    endSessionStreams(ended);
    return json({ok:true,ended:ended.length});
   }
+  fail(405,'허용되지 않은 요청입니다.');
+ }
+ const mcpToken=p.match(/^\/api\/me\/mcp-tokens(?:\/([\w-]+))?$/);
+ if(mcpToken){
+  if(req.method==='GET'&&!mcpToken[1])return json({url:`${origin}/mcp`,tokens:await listMcpTokens({all},user.id)});
+  if(req.method==='POST'&&!mcpToken[1]){const b=await body(req);return json(await createMcpToken({transaction},{userId:user.id,name:b.name,canWrite:b.can_write}),201);}
+  if(req.method==='DELETE'&&mcpToken[1]){await revokeMcpToken({run},{userId:user.id,id:mcpToken[1]});return json({ok:true});}
   fail(405,'허용되지 않은 요청입니다.');
  }
  if(p==='/api/push/subscribe'&&req.method==='POST'){
