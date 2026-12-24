@@ -1,6 +1,6 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-calendar-layers-v1';
-import { english, assigneeCopy } from './translations.js?v=20261224-calendar-layers-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-month-scroll-v1';
+import { english, assigneeCopy } from './translations.js?v=20261224-month-scroll-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
@@ -9,7 +9,8 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-calendar-layers-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-month-scroll-v1';
+import { initMonthScroll } from './month-scroll.js?v=20261224-month-scroll-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -1189,6 +1190,14 @@ function movePeriod(n){
  }
  renderCalendar();
 }
+
+// Scrolling past either end of the month view moves to the neighbouring month.
+initMonthScroll({
+ isActive:()=>Boolean(current)&&viewMode==='month'&&Boolean($('#calendar .month-grid')?.getClientRects().length)&&!document.querySelector('dialog[open]'),
+ getSection:()=>fillCalendar.matches?document.querySelector('.calendar-section'):null,
+ getLabel:dir=>new Date(month.getFullYear(),month.getMonth()+dir,1).toLocaleDateString(locale,{year:'numeric',month:'long'}),
+ onMove:movePeriod,
+});
 
 async function selectCalendar(ident,updateUrl=true){
  const target=calendars.find(c=>c.id===ident||c.slug===ident);

@@ -21,7 +21,7 @@ echo "🧪 1. Running local tests..."
 if [ "${SKIP_TESTS:-0}" = "1" ]; then
   echo "⏭️ Skipping tests as requested."
 else
-  node --test test/public-pages.test.mjs test/event-utils.test.mjs test/google-tokens.test.mjs test/holidays.test.mjs test/calendar-management.test.mjs test/calendar-display.test.mjs test/calendar-moves.test.mjs test/ical.test.mjs test/caldav.test.mjs test/caldav-sync.test.mjs test/icloud-ui.test.mjs test/calendar-migration.test.mjs test/settings-delete.test.mjs test/lunar.test.mjs test/push-notifications.test.mjs test/weather.test.mjs test/schedule-shares.test.mjs test/calendar-invites.test.mjs
+  node --test test/public-pages.test.mjs test/event-utils.test.mjs test/google-tokens.test.mjs test/holidays.test.mjs test/calendar-management.test.mjs test/calendar-display.test.mjs test/calendar-moves.test.mjs test/ical.test.mjs test/caldav.test.mjs test/caldav-sync.test.mjs test/icloud-ui.test.mjs test/calendar-migration.test.mjs test/settings-delete.test.mjs test/lunar.test.mjs test/month-scroll.test.mjs test/push-notifications.test.mjs test/weather.test.mjs test/schedule-shares.test.mjs test/calendar-invites.test.mjs
 fi
 
 echo "🔄 2. Syncing files to ${REMOTE_HOST}:${REMOTE_DIR}..."
