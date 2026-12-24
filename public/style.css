@@ -105,9 +105,12 @@
 .event-pill.multi-day-segment.week-row-start:not(.segment-start){margin-left:0;width:calc(100% + 4px)}
 .event-pill.multi-day-segment.week-row-end:not(.segment-end){margin-right:0;width:calc(100% + 4px)}
 .event-pill.multi-day-segment.week-row-start.week-row-end:not(.segment-start):not(.segment-end){margin-left:0;margin-right:0;width:100%}
+/* First and last days bleed only toward the neighbouring day, never past the event's own end. */
+.event-pill.multi-day-segment:is(.segment-start,.segment-end){width:calc(100% + 4px)}
+.event-pill.multi-day-segment:is(.segment-start.week-row-end,.segment-end.week-row-start){width:100%}
 .event-pill-spacer{display:block;width:100%;height:21px;min-height:21px;margin-bottom:3px;visibility:hidden;pointer-events:none}
 @media(max-width:600px){
- .event-pill-spacer{height:22px;min-height:22px;margin-bottom:3px}
+ .event-pill-spacer{height:16px;min-height:16px;margin-bottom:2px}
 }
 
 /* Popover Event Dialog (Mac Calendar Style) */
@@ -239,7 +242,7 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  .day-number{width:21px;height:21px;margin:0 0 3px 1px;font-size:10px}
  .week-col{padding:6px 1px;min-height:260px}
  .week-col-events{gap:3px;min-height:200px}
- .workspace .event-pill{border:0;border-left:0;box-shadow:none;padding:3px 1px;gap:0;border-radius:4px;font-size:9.5px;line-height:1.25;min-height:22px;margin-bottom:3px;align-items:center}
+ .workspace .event-pill{border:0;border-left:0;box-shadow:none;padding:1px;gap:0;border-radius:3px;font-size:9.5px;line-height:1.25;min-height:16px;margin-bottom:2px;align-items:center}
  .workspace .event-pill .event-title{display:block;white-space:nowrap;word-break:normal;overflow-wrap:normal;text-overflow:ellipsis;font-size:clamp(7.5px,2.36vw,10px);font-weight:500;letter-spacing:-.15px;line-height:1.4;overflow:hidden;min-width:0}
  .workspace .event-pill small,.workspace .event-pill .category-badge{display:none}
  .workspace .event-pill.selected-event{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--green) 62%,transparent), inset 2px 0 0 0 var(--green);filter:brightness(.97)}
@@ -1598,8 +1601,8 @@ p,blockquote,label,small,.small,.muted,.form-error,.auth-help,.date-note-descrip
 @media(max-width:600px){
  .day-header-row .calendar-date-pair,.week-col-header .calendar-date-pair{justify-content:flex-start;flex-wrap:nowrap;gap:2px}
  .calendar-date-detail{justify-content:flex-start;width:100%;gap:2px;white-space:nowrap;overflow:hidden}
- /* Every date keeps the same header height so multi-day bars line up across the week. */
- .month-grid .calendar-date-detail{min-height:10px}
+ /* When any date in a week shows a holiday or lunar date, all seven reserve that line so multi-day bars align. */
+ .month-grid .calendar-date-detail.is-reserved{min-height:10px}
  .calendar-date-detail :is(.lunar-date-month,.lunar-date-week){flex-shrink:0;font-size:8px;line-height:1.25}
  .calendar-date-detail :is(.day-holiday-name,.week-holiday-name){width:auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:8px;line-height:1.25}
 }
@@ -2183,7 +2186,12 @@ html[data-boot="guest"] .boot-splash{display:flex;align-items:center;justify-con
 @media(max-width:600px){.month-heading{flex-wrap:wrap}.month-heading .dday-widget-bar{margin-left:0;width:auto;flex-basis:100%}}
 
 /* Today = filled number badge only; Selected = green outline (no grey wash), so the two never look alike */
-.day.selected,.week-col.is-selected{background:color-mix(in srgb,var(--green) 6%,var(--surface));box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--green) 55%,transparent)}
+.day.selected,.week-col.is-selected{background:color-mix(in srgb,var(--green) 6%,var(--surface));box-shadow:none}
+
+/* Layers, front to back: selected-date outline (3), calendar grid lines (2), events (0-1). */
+.day,.week-col{position:relative}
+.day::after,.week-col::after{content:"";position:absolute;inset:0 -1px -1px 0;border:inherit;pointer-events:none;z-index:2}
+.day.selected::after,.week-col.is-selected::after{z-index:3;box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--green) 55%,var(--surface))}
 
 /* Event form: progressive disclosure */
 #event-form[data-expanded="false"] .event-advanced,
