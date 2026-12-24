@@ -1,6 +1,6 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-multiday-last-v1';
-import { english, assigneeCopy } from './translations.js?v=20261224-multiday-last-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261224-calendar-layers-v1';
+import { english, assigneeCopy } from './translations.js?v=20261224-calendar-layers-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
 import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
@@ -9,7 +9,7 @@ import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-multiday-last-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261224-calendar-layers-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -2363,9 +2363,12 @@ function openWeatherHourlyDialog(date){
  }
 }
 
+// Phones hide lunar dates until someone turns them on; an explicit choice always wins.
 function lunarDatesEnabled(){
- try{return getActiveRegion()==='KR'&&localStorage.getItem('moa_lunar_dates')!=='false';}
- catch{return getActiveRegion()==='KR';}
+ if(getActiveRegion()!=='KR')return false;
+ let saved=null;
+ try{saved=localStorage.getItem('moa_lunar_dates');}catch{}
+ return saved==null?!mobileCalendar.matches:saved!=='false';
 }
 function renderLunarLabel(date,kind='day'){
  if(!lunarDatesEnabled())return '';
@@ -2377,6 +2380,7 @@ function initializeLunarSettings(){
  const toggles=[$('#lunar-display-toggle'),$('#profile-lunar-display-toggle')].filter(Boolean);
  for(const toggle of toggles){
   toggle.checked=lunarDatesEnabled();toggle.disabled=getActiveRegion()!=='KR';
+  mobileCalendar.addEventListener('change',()=>{toggle.checked=lunarDatesEnabled();});
   toggle.onchange=()=>{
    try{localStorage.setItem('moa_lunar_dates',String(toggle.checked));}catch{}
    for(const other of toggles)other.checked=toggle.checked;
@@ -2409,9 +2413,10 @@ function renderMonthView(){
    return {d,key,isPad,items:isPad?[]:dayEvents(key),holiday:isPad?null:getHoliday(key)};
   });
 
-  const weekAllocations=[];
+  const weekAllocations=[],weekHasDetail=[];
   for(let w=0;w<weekCount;w++){
    const weekDays=days.slice(w*7,w*7+7);
+   weekHasDetail.push(weekDays.some(day=>!day.isPad&&(day.holiday||renderLunarLabel(day.key,'month'))));
    const weekKeys=weekDays.map(day=>day.key);
    const activeDays=weekDays.filter(day=>!day.isPad);
    const rangeStart=activeDays[0]?.key;
@@ -2463,7 +2468,7 @@ function renderMonthView(){
       <button class="day-number ${key===todayKeyStr?'is-today':''}" data-date="${key}" aria-label="${key}${holiday?` (${holiday})`:''} 일정 보기" aria-pressed="${key===selected}">${d.getDate()}${noteDateMarker(key)}</button>
       ${showWeather?renderWeatherBadge(key,'month'):''}
      </div>
-     <div class="calendar-date-detail">
+     <div class="calendar-date-detail ${weekHasDetail[weekIndex]?'is-reserved':''}">
       ${isOutside?'':renderLunarLabel(key,'month')}
       ${holiday?`<span class="day-holiday-name" title="${esc(holiday)}">${esc(holiday)}</span>`:''}
      </div>
