@@ -15,6 +15,7 @@ const assets = new Map([
  ['/login-devices.js', 'text/javascript; charset=utf-8'],
  ['/month-scroll.js', 'text/javascript; charset=utf-8'],
  ['/ai-connections.js', 'text/javascript; charset=utf-8'],
+ ['/oauth-consent.js', 'text/javascript; charset=utf-8'],
  ['/assignee-lanes.js', 'text/javascript; charset=utf-8'],
  ['/customer-share.js', 'text/javascript; charset=utf-8'],
  ['/assignee-lanes.css', 'text/css; charset=utf-8'],
