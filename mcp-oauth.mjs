@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { clientAddress } from './client-address.mjs';
 import { MCP_TOKEN_DAYS, ensureConnectionRoom } from './mcp-tokens.mjs';
 import { isLoopback, loadClient, matchesRedirectUri, registerClient } from './mcp-oauth-clients.mjs';
 import { renderConsentPage } from './mcp-consent-page.mjs';
@@ -168,7 +169,7 @@ export async function handleOAuthClient({ req, res, path, origin, one, run, tran
  if (!['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(path)) return false;
  if (req.method !== 'POST') return send(405, { error: 'invalid_request' }, { Allow: 'POST' });
  try {
-  const address = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || '');
+  const address = clientAddress(req);
   const registering = path === '/oauth/register';
   // claude.ai and similar services reach us from few addresses on behalf of many people, hence the generous token limit.
   if (registering ? overLimit(`register:${address}`, { max: 30, windowMs: 3_600_000 }) : overLimit(`token:${address}`, { max: 600 })) return send(429, { error: 'temporarily_unavailable' }, { 'Retry-After': registering ? '3600' : '60' });

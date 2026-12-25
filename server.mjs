@@ -1,6 +1,8 @@
 import { handleWikiPosts } from './wiki-posts.mjs';
 import http from 'node:http';
 import { createInternalApi, handleMcp } from './mcp-server.mjs';
+import { clientAddress } from './client-address.mjs';
+import { createAttemptLimiter } from './login-limit.mjs';
 import { handleOAuthClient, handleOAuthConsent } from './mcp-oauth.mjs';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from './mcp-tokens.mjs';
 import { db, query, transaction } from './db.mjs';
@@ -78,9 +80,7 @@ const run = (q,...p) => query(q,p);
 const token = () => randomBytes(32).toString('base64url');
 const hash = x => createHash('sha256').update(x).digest('hex');
 const clients = new Map();
-const passwordAttempts=new Map();
-function passwordLimit(key){const now=Date.now(),entry=passwordAttempts.get(key);if(!entry||now-entry.since>15*60_000){passwordAttempts.set(key,{since:now,count:0});return false;}return entry.count>=8;}
-function recordPasswordAttempt(key){const now=Date.now(),entry=passwordAttempts.get(key);if(!entry||now-entry.since>15*60_000)passwordAttempts.set(key,{since:now,count:1});else entry.count++;if(passwordAttempts.size>5000)for(const [k,v] of passwordAttempts)if(now-v.since>15*60_000)passwordAttempts.delete(k);}
+const attempt=createAttemptLimiter();
 function presence(id,viewer) { return [...clients.values()].filter(c=>c.calendar===id).map(c=>({id:c.id,name:c.user.name,joined:c.joined,is_current:c.session===viewer?.session,can_end:viewer?.role==='owner'&&c.session!==viewer.session})); }
 const shareStreams=createShareStreamHub();
 function broadcast(id,event='change') { for(const c of clients.values()) if(c.calendar===id) c.res.write(`event: ${event}\ndata: ${JSON.stringify(event==='presence'?presence(id,c):{})}\n\n`); if(event==='change')shareStreams.notify(id); }
@@ -784,9 +784,7 @@ async function handleRequest(req,res){
  if(p==='/auth/email/forgot'&&req.method==='POST'){
   const b=await body(req), email=normalizeEmail(b.email);
   if(!validEmail(email))fail(400,'올바른 이메일 주소를 입력해 주세요.');
-  const emailKey=`reset:${email}`;
-  if(passwordLimit(emailKey))fail(429,'잠시 후 다시 시도해 주세요.');
-  recordPasswordAttempt(emailKey);
+  if(!attempt({resetEmail:email,resetAddress:clientAddress(req)}))fail(429,'요청이 너무 빠릅니다. 잠시 후 다시 시도해 주세요.');
   await requestPasswordReset({one,run,hash,origin,email});
   return json({ok:true,message:'가입된 이메일이라면 비밀번호 재설정 안내를 보냈습니다.'});
  }
@@ -806,9 +804,7 @@ async function handleRequest(req,res){
   if(typeof password!=='string'||password.length<12||password.length>128)fail(400,'비밀번호는 12~128자로 입력해 주세요.');
   if(b.acceptedTerms!==true)fail(400,'서비스 이용약관에 동의해 주세요.');
   if(!validText(name,100)||/[\x00-\x1f\x7f]/.test(name))fail(400,'이름은 1~100자로 입력해 주세요.');
-  const emailKey=`email:${email}`;
-  if(passwordLimit(emailKey))fail(429,'잠시 후 다시 시도해 주세요.');
-  recordPasswordAttempt(emailKey);
+  if(!attempt({registerAddress:clientAddress(req)}))fail(429,'요청이 너무 빠릅니다. 잠시 후 다시 시도해 주세요.');
   const passwordHash=await hashPassword(password),id=`email:${randomUUID()}`;
   try{await transaction(async client=>{await client.query('INSERT INTO users(id,name) VALUES($1,$2)',[id,name]);await client.query('INSERT INTO local_accounts(user_id,email,password_hash,terms_accepted_at) VALUES($1,$2,$3,now())',[id,email,passwordHash]);await ensureDefaultCalendar(client,id);});}
   catch(error){if(error.code==='23505')fail(409,'이미 가입된 이메일입니다.');throw error;}
@@ -817,12 +813,12 @@ async function handleRequest(req,res){
  if(p==='/auth/email/login'&&req.method==='POST'){
   const b=await body(req),email=normalizeEmail(b.email),password=typeof b.password==='string'?b.password:'';
   if(!validEmail(email)||!password||password.length>128)fail(400,'이메일 또는 비밀번호를 확인해 주세요.');
-  const emailKey=`email:${email}`;
-  if(passwordLimit(emailKey))fail(429,'로그인 시도가 많습니다. 15분 후 다시 시도해 주세요.');
+  const address=clientAddress(req),tried=attempt({loginPair:`${email} ${address}`,loginAddress:address,loginEmail:email});
+  if(!tried)fail(429,'로그인 시도가 많습니다. 15분 후 다시 시도해 주세요.');
   const account=await one('SELECT a.user_id,a.password_hash,u.name,u.status FROM local_accounts a JOIN users u ON u.id=a.user_id WHERE a.email=$1',email);
   const accepted=account&&await verifyPassword(password,account.password_hash);
-  if(!accepted){recordPasswordAttempt(emailKey);fail(401,'이메일 또는 비밀번호를 확인해 주세요.');}
-  passwordAttempts.delete(emailKey);
+  if(!accepted)fail(401,'이메일 또는 비밀번호를 확인해 주세요.');
+  tried.forgive();
   if(account.status!=='ACTIVE')fail(403,'이용이 정지된 계정입니다.');
   await signIn(req,res,account.user_id,account.name);return json({ok:true});
  }
