@@ -164,6 +164,7 @@ export async function completePasswordReset({ transaction, hash, hashPassword, t
     // Invalidate all existing sessions after password change
     await client.query('DELETE FROM sessions WHERE user_id = $1', [row.user_id]);
     await client.query('DELETE FROM mcp_tokens WHERE user_id = $1', [row.user_id]);
+    await client.query('DELETE FROM mcp_oauth_codes WHERE user_id = $1', [row.user_id]);
     return { userId: row.user_id };
   });
 }

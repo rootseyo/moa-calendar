@@ -1,6 +1,7 @@
 import { handleWikiPosts } from './wiki-posts.mjs';
 import http from 'node:http';
 import { createInternalApi, handleMcp } from './mcp-server.mjs';
+import { handleOAuthClient, handleOAuthConsent } from './mcp-oauth.mjs';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from './mcp-tokens.mjs';
 import { db, query, transaction } from './db.mjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -341,6 +342,8 @@ const validText = (v,max=100) => typeof v==='string' && v.trim().length>0 && v.l
 // MCP tools call this same handler in-process as the token's owner. A Symbol key cannot come from an HTTP client.
 const INTERNAL_USER=Symbol('internal user');
 const internalApi=createInternalApi({handle:(req,res)=>handleRequest(req,res),userKey:INTERNAL_USER,origin});
+// Tests replace fetchMetadata so they never reach the network.
+export const oauthOptions={};
 async function handleRequest(req,res){
  const url=new URL(req.url,origin), p=url.pathname;
  const cookies=Object.fromEntries((req.headers.cookie||'').split(';').map(s=>s.trim().split('=')));
@@ -352,6 +355,7 @@ async function handleRequest(req,res){
  try{
  // Authenticated by bearer token, never by cookies, so it sits before the same-origin check.
  if(p==='/mcp')return await handleMcp({req,res,origin,one,all,run,body,apiFor:internalApi});
+ if((p.startsWith('/oauth/')||p.startsWith('/.well-known/oauth-'))&&await handleOAuthClient({req,res,path:p,origin,one,run,transaction}))return;
  if(!['GET','HEAD'].includes(req.method) && req.headers.origin!==origin) fail(403,'허용되지 않은 요청 출처입니다.');
  if (p.startsWith('/api/') || p.startsWith('/auth/')) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
  if(p==='/api/health'){
@@ -639,10 +643,11 @@ async function handleRequest(req,res){
   } catch {}
   if (servePublicPage(req, res, p, origin, inviteMeta)) return;
  }
- if (servePublicPage(req, res, p, origin)) return;
+ if (p!=='/oauth/authorize' && servePublicPage(req, res, p, origin)) return;
  const user=req[INTERNAL_USER]||(cookies.session?await one('SELECT users.*,sessions.expires,sessions.last_used_at AS session_last_used_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=$1 AND expires>$2',hash(cookies.session),Date.now()):null);
  if(user?.status==='SUSPENDED') fail(403,'이용이 정지된 계정입니다.');
  if(user&&cookies.session&&p.startsWith('/api/'))await renewSession(req,res,cookies.session,user);
+ if(p==='/oauth/authorize')return await handleOAuthConsent({req,res,url,origin,user,one,transaction,options:oauthOptions,providers:{google:Boolean(providers.google.id&&providers.google.secret),kakao:Boolean(providers.kakao.id)},language:pickLanguage({query:'',cookie:req.headers.cookie||'',acceptLanguage:req.headers['accept-language']||''})});
  if(p==='/api/analytics/event'&&req.method==='POST'){
   const b=await body(req);
   const eventName=typeof b.event==='string'?b.event.trim():'';

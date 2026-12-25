@@ -10,7 +10,7 @@ process.env.APP_URL = origin;
 // Never connected: db.query is replaced with an in-memory PGlite below.
 process.env.DATABASE_URL = 'postgres://postgres@localhost:1/pglite_placeholder';
 const { handleRequest, db } = await import('../server.mjs');
-const { overLimit } = await import('../mcp-server.mjs');
+const { overLimit } = await import('../rate-limit.mjs');
 const { MCP_TOKEN_LIMIT } = await import('../mcp-tokens.mjs');
 const hash = value => createHash('sha256').update(value).digest('hex');
 let pg;
@@ -198,10 +198,10 @@ test('tokens are private, limited, expiring and revocable', async () => {
 });
 
 test('each connection is rate limited on its own', () => {
- for (let i = 0; i < 120; i++) assert.equal(overLimit('a', 1000), false);
- assert.equal(overLimit('a', 1000), true);
- assert.equal(overLimit('b', 1000), false);
- assert.equal(overLimit('a', 61_000), false);
+ for (let i = 0; i < 120; i++) assert.equal(overLimit('a', { now: 1000 }), false);
+ assert.equal(overLimit('a', { now: 1000 }), true);
+ assert.equal(overLimit('b', { now: 1000 }), false);
+ assert.equal(overLimit('a', { now: 61_000 }), false);
 });
 
 test('the settings section escapes names and offers a ready command', async () => {

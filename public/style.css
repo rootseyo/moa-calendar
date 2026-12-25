@@ -2513,6 +2513,12 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 @media(max-width:850px){html:has(#workspace-root[data-current-view=month] #calendar .month-grid){overscroll-behavior-y:contain}}
 
 /* AI connections (ai-connections.js) */
+.ai-guide{display:grid;gap:10px;margin:12px 0}
+.ai-guide p{margin:0}
+.ai-manual{margin-top:12px}
+.ai-manual summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:600}
+.ai-manual summary::before{content:'›';transition:transform .15s}
+.ai-manual[open] summary::before{transform:rotate(90deg)}
 .ai-connection-form{display:grid;gap:10px;margin-top:14px}
 .ai-connection-form label{display:grid;gap:6px;margin:0;font-size:12px;font-weight:600}
 .ai-connection-form :is(input,select){width:100%;min-height:44px;font-size:14px}
