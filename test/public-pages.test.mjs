@@ -171,3 +171,15 @@ test('home advertises the To Do List and FAQ to search engines in every language
  }
  assert.match(request('/sitemap.xml').body, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
 });
+
+test('every module the app imports is served in each language', () => {
+ for (const entry of ['/app.js', '/app.en.js', '/app.ja.js']) {
+  const paths = [...request(entry).body.toString().matchAll(/^import .* from '\.(\/[^'?]+)/gm)].map(match => match[1]);
+  assert.ok(paths.includes('/month-scroll.js'));
+  for (const path of paths) {
+   const res = request(path);
+   assert.ok(res.handled !== false && res.statusCode === 200 && res.body, `${entry} -> ${path}`);
+   assert.match(res.headers['Content-Type'], /text\/javascript/, path);
+  }
+ }
+});
