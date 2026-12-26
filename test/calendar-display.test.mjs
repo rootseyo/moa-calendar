@@ -321,3 +321,23 @@ test('extended month view breaks onto a new row with a next-month divider, inclu
  mobile.context.renderMonthView();
  assert.doesNotMatch(mobile.calEl.innerHTML,/month-divider/);
 });
+
+test('a multi-day title spans the days its bar covers in that week',()=>{
+ const render=source.slice(source.indexOf('function renderEventPill('),source.indexOf('function attachEventInteractions('));
+ const context=vm.createContext({selectedEvent:null,esc:s=>String(s),formatKoreanTime:()=>'',renderTodoCheck:()=>'',shiftDate:(key,days)=>new Date(Date.parse(key)+days*864e5).toISOString().slice(0,10),getEventRange:e=>({startKey:e.start.slice(0,10),endKey:e.end.slice(0,10),multiDay:e.start.slice(0,10)!==e.end.slice(0,10)})});
+ vm.runInContext(render,context);
+ const event={id:'e',title:'공구',color:'blue',all_day:true,start:'2026-12-10T00:00',end:'2026-12-15T10:00'};
+ const days=(key,meta)=>Number(context.renderEventPill(event,true,key,meta).match(/--bar-days:(\d)/)?.[1]||0);
+ assert.equal(days('2026-12-10',{col:4,rowSpan:3}),3);
+ assert.equal(days('2026-12-11',{col:5,rowSpan:2}),0);
+ assert.equal(days('2026-12-13',{col:0,rowStart:true,rowSpan:7}),3);
+ assert.equal(days('2026-12-10',{col:4,rowSpan:2}),2);
+});
+
+test('existing events open as a summary and new or copied events open the form',()=>{
+ assert.match(source,/setEventDialogMode\(editing\?'view':'edit'\)/);
+ const styleCss=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
+ assert.match(styleCss,/#event-dialog\[data-mode=view\] #event-form>:not\(\.dialog-heading\)\{display:none\}/);
+ const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+ assert.ok(html.indexOf('id="event-view"')<html.indexOf('id="event-collab-section"'));
+});

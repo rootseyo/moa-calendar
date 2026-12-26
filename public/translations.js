@@ -751,7 +751,6 @@ Object.assign(english, {
  "3초 만에 로그인하고 저장하기": "Sign in to save",
  "체험 중 만든 일정을 내 캘린더로 옮겼어요!": "Moved your demo events into your calendar!",
  "공유 기능과 설정은 로그인 후 바로 사용할 수 있어요!": "Sign in to unlock sharing links and settings.",
- "누구와 함께 쓰는 캘린더인가요?": "Who are you sharing with?",
  "커플 캘린더": "Couple Calendar",
  "가족 캘린더": "Family Calendar",
  "스터디 · 모임": "Study / Group",
@@ -1061,7 +1060,15 @@ Object.assign(english, {
  "자동": "Auto",
  "자동 설정 시 브라우저 시간대, 없으면 워크스페이스 시간대를 사용해요.": "Auto uses your browser time zone, falling back to the workspace time zone.",
  "시작·종료 날짜를 확인해 주세요.": "Please check the start and end dates.",
- "날짜를 확인해 주세요.": "Please check the date."
+ "날짜를 확인해 주세요.": "Please check the date.",
+ "함께 쓸 캘린더를 바로 만들 수도 있어요": "Or create a calendar to share right away",
+ "빠른 입력": "Quick add",
+ "일정 상태": "Status",
+ "할 일 · 완료": "To-do · Done",
+ "할 일 · 미완료": "To-do · Not done",
+ "취소된 일정": "Cancelled",
+ "알림 시점": "Reminder",
+ "이 일정이 삭제됐어요.": "This event was deleted."
 });
 const sourceOnly=[
  ['<label>제목<input','<label>Title<input'], ['<label>캘린더<select','<label>Calendar<select'],

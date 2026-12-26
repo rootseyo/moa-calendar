@@ -10,7 +10,8 @@ import {
  formatDdayLabel,
  sortDdayEvents,
  moveDdayOrder,
- resolveAdjustedEndDateTime
+ resolveAdjustedEndDateTime,
+ searchEvents
 } from '../public/event-utils.js';
 
 test('one hour follows start across midnight, months, and leap day',()=>{
@@ -135,4 +136,19 @@ test('event cancellation UI elements, forms, and styles are wired up', async () 
  assert.match(appJs, /f\.elements\.is_cancelled/);
  assert.match(appJs, /is_cancelled:\s*Boolean\(copiedEvent\.is_cancelled\)/);
  assert.match(styleCss, /\.is-cancelled/);
+});
+
+test('event search covers location, notes and assignee, and lists title matches first',()=>{
+ const list=[
+  {id:'note',title:'점심',notes:'성수 창고 들르기'},
+  {id:'place',title:'촬영',location:'성수 스튜디오'},
+  {id:'title',title:'성수 미팅'},
+  {id:'person',title:'정산',assignee_id:'u1'},
+  {id:'other',title:'휴가'}
+ ];
+ const assigneeName=e=>e.assignee_id==='u1'?'Kim Seongsu':'';
+ assert.deepEqual(searchEvents(list,' 성수 ').map(e=>e.id),['title','note','place']);
+ assert.deepEqual(searchEvents(list,'seongsu',{assigneeName}).map(e=>e.id),['person']);
+ assert.deepEqual(searchEvents(list,'성수',{limit:1}).map(e=>e.id),['title']);
+ assert.deepEqual(searchEvents(list,'  '),[]);
 });

@@ -289,7 +289,7 @@ test('Phase 1 UI, translations, and server routes are wired consistently', () =>
 
   // English translations
   assert.match(translations, /"✨ 로그인 없이 먼저 둘러보기": "✨ Try without signing up"/);
-  assert.match(translations, /"누구와 함께 쓰는 캘린더인가요\?": "Who are you sharing with\?"/);
+  assert.match(translations, /"함께 쓸 캘린더를 바로 만들 수도 있어요": "Or create a calendar to share right away"/);
 });
 
 test('Phase 1 SQL queries execute cleanly against full PostgreSQL schema (PGlite)', async () => {

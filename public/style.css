@@ -110,7 +110,7 @@
 .event-pill.multi-day-segment:is(.segment-start.week-row-end,.segment-end.week-row-start){width:100%}
 .event-pill-spacer{display:block;width:100%;height:21px;min-height:21px;margin-bottom:3px;visibility:hidden;pointer-events:none}
 @media(max-width:600px){
- .event-pill-spacer{height:16px;min-height:16px;margin-bottom:2px}
+ .event-pill-spacer{height:18px;min-height:18px;margin-bottom:2px}
 }
 
 /* Popover Event Dialog (Mac Calendar Style) */
@@ -242,11 +242,11 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  .day-number{width:21px;height:21px;margin:0 0 3px 1px;font-size:10px}
  .week-col{padding:6px 1px;min-height:260px}
  .week-col-events{gap:3px;min-height:200px}
- .workspace .event-pill{border:0;border-left:0;box-shadow:none;padding:1px;gap:0;border-radius:3px;font-size:9.5px;line-height:1.25;min-height:16px;margin-bottom:2px;align-items:center}
- .workspace .event-pill .event-title{display:block;white-space:nowrap;word-break:normal;overflow-wrap:normal;text-overflow:ellipsis;font-size:clamp(7.5px,2.36vw,10px);font-weight:500;letter-spacing:-.15px;line-height:1.4;overflow:hidden;min-width:0}
+ .workspace .event-pill{border:0;border-left:0;box-shadow:none;padding:1px;gap:0;border-radius:3px;font-size:11px;line-height:1.25;min-height:18px;margin-bottom:2px;align-items:center}
+ .workspace .event-pill .event-title{display:block;white-space:nowrap;word-break:normal;overflow-wrap:normal;text-overflow:ellipsis;font-size:clamp(10px,2.93vw,12px);font-weight:500;letter-spacing:-.15px;line-height:1.4;overflow:hidden;min-width:0}
  .workspace .event-pill small,.workspace .event-pill .category-badge{display:none}
  .workspace .event-pill.selected-event{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--green) 62%,transparent), inset 2px 0 0 0 var(--green);filter:brightness(.97)}
- .more-events{display:block;width:100%;padding:3px 1px;font-size:9px;text-align:left;white-space:nowrap}
+ .more-events{display:block;width:100%;padding:3px 1px;font-size:10px;text-align:left;white-space:nowrap}
  .calendar-footer{display:none}
  .workspace .right-panel-content{display:flex;flex-direction:column;padding:4px 12px 16px;gap:16px}
  .right-panel .agenda{order:0;margin:0;padding:0}
@@ -308,9 +308,6 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  .compact-event-card .day-event-info strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
  .compact-event-card>.muted{display:none}
  #mobile-day-add,.agenda .icon{min-height:44px;min-width:44px}
- .mobile-create-action{display:flex;align-items:center;justify-content:center;gap:6px;position:fixed;right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));z-index:8;min-height:48px;padding:10px 18px;background:var(--green);color:var(--on-primary);font-size:14px;font-weight:600;border-radius:24px;box-shadow:0 4px 16px #283b3326}
- .mobile-create-action>span{font-size:22px;line-height:1}
- .mobile-create-action[hidden],body:has(dialog[open]) .mobile-create-action{display:none}
  body:has(dialog[open]){overflow:hidden}
  dialog,dialog#event-dialog{position:fixed;inset:auto 0 0;margin:0;width:100%;max-width:100%;max-height:92dvh;max-height:calc(100dvh - 20px);padding:18px 18px calc(18px + env(safe-area-inset-bottom));border:0;border-radius:20px 20px 0 0;transform:none;overflow-y:auto;overscroll-behavior:contain;box-shadow:0 -8px 40px #20332726;scroll-padding:70px}
  dialog::backdrop,dialog#event-dialog::backdrop{background:#20332766;backdrop-filter:blur(3px)}
@@ -354,8 +351,6 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  .workspace .right-panel,.workspace.right-collapsed .right-panel{display:none}
  .workspace.mobile-details-open .right-panel{display:block}
  #mobile-day-add,#agenda-add{display:none}
- .mobile-create-action{min-width:116px;min-height:56px;padding:12px 20px;border-radius:28px;font-size:14px;gap:8px}
- .mobile-create-action>span{font-size:26px}
  dialog#mobile-more-dialog{inset:0 0 0 auto;width:min(360px,90vw);max-width:90vw;height:100dvh;max-height:100dvh;padding:calc(18px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));border-radius:20px 0 0 20px;scroll-padding:16px}
  #mobile-more-dialog .dialog-heading{margin-bottom:4px}
  .mobile-menu-account{font-size:12px;color:#6c806e;margin:0 0 24px;overflow-wrap:anywhere}
@@ -400,7 +395,6 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  .mobile-bottom-nav>button[aria-pressed=true]{background:#edf3e7;color:var(--green);font-weight:700}
  .mobile-bottom-nav>button[aria-expanded=true]{color:var(--green)}
  .mobile-bottom-nav>button:disabled{opacity:.45}
- .mobile-create-action{bottom:calc(84px + env(safe-area-inset-bottom));z-index:8}
  #toast{bottom:calc(148px + env(safe-area-inset-bottom));z-index:10}
  body:has(dialog[open]) .mobile-bottom-nav{display:none}
  dialog#mobile-sessions-dialog,dialog#mobile-profile-dialog{max-height:85dvh}
@@ -412,10 +406,6 @@ dialog#event-dialog{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)
  #mobile-profile-dialog .mobile-profile-summary>div{min-width:0}
 }
 
-@media(max-width:600px){
- .mobile-create-action{width:56px;height:56px;min-width:56px;min-height:56px;padding:0;border-radius:50%;gap:0}
- .mobile-create-action>span{font-size:30px;line-height:1}
-}
 
 /* Calendar identity and people management. */
 .mobile-menu-calendar>.calendar-color-dot{width:10px;height:10px;min-width:10px;flex:0 0 10px;aspect-ratio:1;border-radius:50%;padding:0;margin:0 6px}
@@ -1303,7 +1293,7 @@ body.settings-open{background:#f5f7f8}
 .calendar-date-pair .day-number{min-height:20px;max-height:20px;max-width:20px;aspect-ratio:1;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 .calendar-date-pair .day-num{min-height:24px;max-height:24px;max-width:24px;aspect-ratio:1;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 @media(max-width:600px){
- .calendar-date-pair .day-number{width:16px;min-width:16px;max-width:16px;height:16px;min-height:16px;max-height:16px;font-size:9px}
+ .calendar-date-pair .day-number{width:20px;min-width:20px;max-width:20px;height:20px;min-height:20px;max-height:20px;font-size:12px}
  .calendar-date-pair .day-num{width:18px;min-width:18px;max-width:18px;height:18px;min-height:18px;max-height:18px;font-size:10px}
 }
 .profile-display-setting{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0;min-height:48px;cursor:pointer}
@@ -1602,9 +1592,9 @@ p,blockquote,label,small,.small,.muted,.form-error,.auth-help,.date-note-descrip
  .day-header-row .calendar-date-pair,.week-col-header .calendar-date-pair{justify-content:flex-start;flex-wrap:nowrap;gap:2px}
  .calendar-date-detail{justify-content:flex-start;width:100%;gap:2px;white-space:nowrap;overflow:hidden}
  /* When any date in a week shows a holiday or lunar date, all seven reserve that line so multi-day bars align. */
- .month-grid .calendar-date-detail.is-reserved{min-height:10px}
+ .month-grid .calendar-date-detail.is-reserved{min-height:12px}
  .calendar-date-detail :is(.lunar-date-month,.lunar-date-week){flex-shrink:0;font-size:8px;line-height:1.25}
- .calendar-date-detail :is(.day-holiday-name,.week-holiday-name){width:auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:8px;line-height:1.25}
+ .calendar-date-detail :is(.day-holiday-name,.week-holiday-name){width:auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:1.3}
 }
 
 
@@ -1701,8 +1691,6 @@ p,blockquote,label,small,.small,.muted,.form-error,.auth-help,.date-note-descrip
 .onboarding-template-chips{display:flex;flex-wrap:wrap;gap:6px;flex:1}
 .onboarding-template-chip{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:5px 11px;border-radius:8px;border:1px solid #d4e0d0;background:#fff;color:#283b33;font-size:12px;font-weight:600;transition:background .15s,border-color .15s}
 .onboarding-template-chip:hover{background:#eaf2e5;border-color:#a9c2a6}
-.onboarding-dismiss-btn{min-width:30px;min-height:30px;padding:4px;border-radius:7px;color:#7e8d7b;font-size:14px;flex-shrink:0}
-.onboarding-dismiss-btn:hover{background:#e9efe6;color:#283b33}
 @media(max-width:600px){
  .sandbox-banner,.onboarding-templates{margin:0 10px 10px;padding:10px 12px}
  .sandbox-banner-actions{width:100%}
@@ -1782,7 +1770,6 @@ input,select,textarea{background:var(--surface);color:var(--text);border-color:v
 :root[data-theme="dark"] dialog#event-dialog .dialog-actions .danger{color:#fca5a5;background:rgba(239,68,68,.14);border-color:rgba(248,113,113,.35)}
 :root[data-theme="dark"] .onboarding-templates{border-color:var(--border)}
 :root[data-theme="dark"] .onboarding-templates-head{color:var(--text)}
-:root[data-theme="dark"] .onboarding-dismiss-btn{color:var(--muted)}
 :root[data-theme="dark"] .form-error{background:rgba(239,68,68,.12);color:#fca5a5}
 :root[data-theme="dark"] .event-pill.selected-event{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--green) 72%,transparent), inset 2.5px 0 0 0 var(--green);filter:brightness(1.08)}
 :root[data-theme="dark"] .day-event-card.selected-event{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--green) 72%,transparent);filter:brightness(1.08)}
@@ -2256,8 +2243,7 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
  /* Sits above the bottom menu where there is one; settings and signed-out pages have none. */
  body:not(.settings-open):has(.mobile-bottom-nav){padding-bottom:calc(30px + 68px + env(safe-area-inset-bottom))}
  body:not(.settings-open):has(.mobile-bottom-nav) .site-footer{bottom:calc(68px + env(safe-area-inset-bottom));height:30px;padding-bottom:0}
- .mobile-create-action{bottom:calc(114px + env(safe-area-inset-bottom))}
- #toast{bottom:calc(178px + env(safe-area-inset-bottom))}
+ #toast{bottom:calc(112px + env(safe-area-inset-bottom))}
 }
 
 /* Wiki uses the calendar's existing note pages and theme colors. */
@@ -2529,3 +2515,57 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .ai-secret>div{display:flex;align-items:center;gap:8px;min-width:0}
 .ai-secret code{flex:1;min-width:0;padding:9px 10px;overflow-x:auto;white-space:nowrap;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:12px;user-select:all;-webkit-user-select:all}
 .ai-secret button{flex-shrink:0;min-height:36px;padding:0 12px;font-size:12px}
+
+/* A multi-day title runs over the following days of its bar and the grid lines between them. Bars that
+   form their own layer (dimmed or highlighted) have to be raised as a whole. */
+.event-pill.multi-day-segment:has(>.event-bar-label){overflow:visible;z-index:auto}
+.event-pill.multi-day-segment:is(.selected-event,.is-completed,.is-cancelled):has(>.event-bar-label),
+.day.has-month-watermark>.day-events:has(.event-bar-label){z-index:3}
+.event-pill>.event-bar-label{position:relative;z-index:3;display:flex;align-items:center;gap:3px;flex:0 0 auto;width:calc(100% * var(--bar-days) - 4px);pointer-events:none}
+.event-bar-label>.event-title{flex:0 1 auto}
+.event-bar-label>.event-pill-time{margin-left:2px}
+.event-bar-label [data-todo-check]{pointer-events:auto}
+
+/* Narrow desktop cells keep the date, weather icon and holiday; extras stay in the day details. */
+@media(min-width:601px){
+ .month-grid .day-header-row{container-type:inline-size}
+ .month-grid .calendar-date-pair{flex:0 0 auto;width:auto}
+ .month-grid .calendar-date-detail{flex:1;overflow:hidden}
+ @container (max-width:130px){
+  .calendar-date-pair:has(+.calendar-date-detail>*) .weather-rain-prob,.calendar-date-detail:has(.day-holiday-name) .lunar-date-month{display:none}
+ }
+}
+
+/* Phones: the add button sits beside the month title and the one-line input is folded. */
+.quick-add-toggle{display:none}
+@media(max-width:600px){
+ .mobile-create-action{display:flex;align-items:center;justify-content:center;flex-shrink:0;order:1;width:44px;height:44px;margin-left:auto;border-radius:50%;background:var(--green);color:var(--on-primary)}
+ .mobile-create-action>span{font-size:24px;line-height:1}
+ .mobile-create-action[hidden]{display:none}
+ .month-heading .dday-widget-bar{order:2}
+ .quick-add-form:not(.is-open){display:none}
+ .quick-add-toggle{display:inline-flex;align-items:center;min-height:36px;padding:6px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--green);font-size:12px;font-weight:600}
+ .quick-add-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--green) 12%,var(--surface))}
+ .workspace .calendar-meta{align-items:center;margin-left:10px;margin-right:10px}
+}
+
+/* Calendar templates inside the start screen */
+.home-view-dialog .onboarding-templates{flex-direction:column;align-items:stretch;margin:16px 0 0}
+
+/* Event summary: the form stays filled in behind it until the user chooses to edit. */
+#event-dialog[data-mode=view] #event-form>:not(.dialog-heading){display:none}
+#event-dialog[data-mode=view] .dialog-heading{position:absolute;top:14px;right:16px;margin:0}
+.event-view[hidden]{display:none}
+.event-view .event-view-title{display:flex;align-items:flex-start;gap:9px;margin:0;padding-right:48px;font-size:18px;line-height:1.4;overflow-wrap:anywhere}
+.event-view-title.is-cancelled{text-decoration:line-through;opacity:.65}
+.event-view-dot{flex:0 0 12px;height:12px;margin-top:7px;border-radius:4px;background:var(--event-dot,#368a4c)}
+.event-view-dot.blue{--event-dot:#2b7fff}.event-view-dot.peach{--event-dot:#f97316}.event-view-dot.lavender{--event-dot:#a855f7}.event-view-dot.coral{--event-dot:#ef4444}.event-view-dot.rose{--event-dot:#ec4899}.event-view-dot.yellow{--event-dot:#eab308}.event-view-dot.teal{--event-dot:#14b8a6}.event-view-dot.orange{--event-dot:#ea580c}.event-view-dot.cyan{--event-dot:#0284c7}.event-view-dot.indigo{--event-dot:#6366f1}.event-view-dot.slate{--event-dot:#64748b}
+.event-view-period{margin:8px 0 0;font-size:14px;line-height:1.6}
+.event-view dl{margin:14px 0 0;font-size:13px;line-height:1.6}
+.event-view dl>div{display:flex;gap:12px;padding:8px 0;border-top:1px solid var(--border)}
+.event-view dl>div[hidden]{display:none}
+.event-view dt{flex:0 0 72px;color:var(--muted)}
+.event-view dd{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
+.event-view-notes{white-space:pre-line}
+.event-view-maps{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.event-search-result span{max-width:100%;overflow:hidden;text-overflow:ellipsis}

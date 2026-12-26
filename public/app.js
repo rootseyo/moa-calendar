@@ -1,17 +1,17 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261226-footer-v1';
-import { english, assigneeCopy } from './translations.js?v=20261226-footer-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261227-event-view-v1';
+import { english, assigneeCopy } from './translations.js?v=20261227-event-view-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep } from './event-utils.js?v=20261210-reorder-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20261227-event-view-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261226-footer-v1';
-import { createAiConnections } from './ai-connections.js?v=20261226-footer-v1';
-import { initMonthScroll } from './month-scroll.js?v=20261226-footer-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261227-event-view-v1';
+import { createAiConnections } from './ai-connections.js?v=20261227-event-view-v1';
+import { initMonthScroll } from './month-scroll.js?v=20261227-event-view-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -80,6 +80,7 @@ let viewMode='month'; // 'day' | 'week' | 'month'
 let showFreeSlots=false;
 let showAssigneeLanes=false, laneScrollKey='', laneScroll=0, assigneeFormRequest=0;
 const assigneeRosters=new Map();
+let quickAddOpen=false;
 let selectedCalendarIds=new Set();
 let userCalendarColors={};
 let activeColorPickerCalId=null;
@@ -319,23 +320,12 @@ const ONBOARDING_TEMPLATES=[
  {id:'family',emoji:'🏡',label:'가족 캘린더',name:'우리 가족 캘린더',color:'sage'},
  {id:'study',emoji:'📚',label:'스터디 · 모임',name:'스터디 · 모임 캘린더',color:'blue'}
 ];
-function shouldShowOnboardingTemplates(){
- if(sandboxMode||!me?.user)return false;
- if(calendars.length>1)return false;
- try{if(localStorage.getItem('moa_onboarding_dismissed')==='1')return false;}catch{}
- return true;
-}
 function renderOnboardingTemplatesHtml(){
- if(!shouldShowOnboardingTemplates())return '';
- return `<div class="onboarding-templates" id="onboarding-templates" role="region" aria-label="${tr('누구와 함께 쓰는 캘린더인가요?')}"><span class="onboarding-templates-head">${tr('누구와 함께 쓰는 캘린더인가요?')}</span><div class="onboarding-template-chips">${ONBOARDING_TEMPLATES.map(tpl=>`<button type="button" class="onboarding-template-chip" data-onboarding-template="${tpl.id}"><span aria-hidden="true">${tpl.emoji}</span>${tr(tpl.label)}</button>`).join('')}</div><button type="button" class="onboarding-dismiss-btn" id="onboarding-dismiss-btn" aria-label="${tr('온보딩 닫기')}">✕</button></div>`;
+ if(calendars.length>1)return '';
+ return `<div class="onboarding-templates" id="onboarding-templates" role="group" aria-label="${tr('함께 쓸 캘린더를 바로 만들 수도 있어요')}"><span class="onboarding-templates-head">${tr('함께 쓸 캘린더를 바로 만들 수도 있어요')}</span><div class="onboarding-template-chips">${ONBOARDING_TEMPLATES.map(tpl=>`<button type="button" class="onboarding-template-chip" data-onboarding-template="${tpl.id}"><span aria-hidden="true">${tpl.emoji}</span>${tr(tpl.label)}</button>`).join('')}</div></div>`;
 }
-function attachOnboardingTemplateHandlers(){
- const box=$('#onboarding-templates');
+function attachOnboardingTemplateHandlers(box,onCreated){
  if(!box)return;
- $('#onboarding-dismiss-btn')?.addEventListener('click',()=>{
-  try{localStorage.setItem('moa_onboarding_dismissed','1');}catch{}
-  box.remove();
- });
  box.querySelectorAll('[data-onboarding-template]').forEach(btn=>{
   btn.addEventListener('click',async()=>{
    const tpl=ONBOARDING_TEMPLATES.find(t=>t.id===btn.dataset.onboardingTemplate);
@@ -344,7 +334,7 @@ function attachOnboardingTemplateHandlers(){
    try{
     const created=await api('/api/calendars','POST',{name:tr(tpl.name)});
     await api(`/api/calendars/${created.id}/settings`,'PUT',{name:tr(tpl.name),color:tpl.color}).catch(()=>{});
-    try{localStorage.setItem('moa_onboarding_dismissed','1');}catch{}
+    onCreated();
     trackFunnel('template_calendar_created',{source:tpl.id});
     calendars=await api('/api/calendars');
     await selectCalendar(created.slug||created.id);
@@ -971,10 +961,10 @@ function renderShell(){
    <div class="workspace-body">
     <section class="calendar-section">
      <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" ${typeof navigator!=='undefined'&&navigator.onLine===false?'':'hidden'}>📡 ${tr('오프라인 상태입니다. 최근 동기화된 일정을 읽기 전용으로 표시하고 있어요.')}</div>
-     ${sandboxMode?`<div class="sandbox-banner" id="sandbox-banner" role="region" aria-label="${tr('체험 모드')}"><div class="sandbox-banner-copy"><span class="sandbox-banner-badge">${tr('체험 모드')}</span><span>${tr('체험 모드로 둘러보는 중이에요. 추가한 일정은 로그인하면 자동으로 저장됩니다.')}</span></div><div class="sandbox-banner-actions"><button type="button" class="primary" id="sandbox-signup-btn">${tr('3초 만에 로그인하고 저장하기')}</button></div></div>`:renderOnboardingTemplatesHtml()}
+     ${sandboxMode?`<div class="sandbox-banner" id="sandbox-banner" role="region" aria-label="${tr('체험 모드')}"><div class="sandbox-banner-copy"><span class="sandbox-banner-badge">${tr('체험 모드')}</span><span>${tr('체험 모드로 둘러보는 중이에요. 추가한 일정은 로그인하면 자동으로 저장됩니다.')}</span></div><div class="sandbox-banner-actions"><button type="button" class="primary" id="sandbox-signup-btn">${tr('3초 만에 로그인하고 저장하기')}</button></div></div>`:''}
      <div class="calendar-toolbar">
       <div class="calendar-heading-block">
-       <div class="month-heading"><h2 id="month-title"></h2><div class="dday-widget-bar" id="dday-widget-bar" role="region" aria-label="D-Day 위젯" hidden></div></div>
+       <div class="month-heading"><h2 id="month-title"></h2><div class="dday-widget-bar" id="dday-widget-bar" role="region" aria-label="D-Day 위젯" hidden></div><button type="button" class="mobile-create-action" id="mobile-create-event" aria-label="선택한 날짜에 새 일정 만들기"><span aria-hidden="true">＋</span></button></div>
        <div class="calendar-view-controls">
         <button class="today-button" id="today">오늘</button>
         <div class="view-mode-group" role="tablist" aria-label="캘린더 보기 형식"><button class="view-btn ${viewMode==='day'?'active':''}" data-view="day" role="tab" aria-selected="${viewMode==='day'}">일간</button><button class="view-btn ${viewMode==='week'?'active':''}" data-view="week" role="tab" aria-selected="${viewMode==='week'}">주간</button><button class="view-btn ${viewMode==='month'?'active':''}" data-view="month" role="tab" aria-selected="${viewMode==='month'}">월간</button></div>
@@ -986,7 +976,7 @@ function renderShell(){
       <button type="button" class="calendar-feedback-btn" id="calendar-feedback-btn" aria-label="기능 개선 · 버그 제보" title="기능 개선 · 버그 제보"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span>의견 · 버그 제보</span></button>
      </div>
      <div class="assignee-view-actions" id="assignee-view-actions" hidden><button type="button" class="secondary" id="toggle-assignee-lanes" aria-pressed="false">${laneCopy.toggle}</button></div>
-     <form id="quick-add-form" class="quick-add-form" autocomplete="off">
+     <form id="quick-add-form" class="quick-add-form ${quickAddOpen?'is-open':''}" autocomplete="off">
       <label class="sr-only" for="quick-add-input">${tr('빠른 일정 추가')}</label>
       <div class="quick-add-row">
        <input id="quick-add-input" type="text" maxlength="160" placeholder="${tr('예: 내일 오후 7시 @강남역 저녁약속 #약속 (단축키 Q)')}">
@@ -995,7 +985,7 @@ function renderShell(){
       <div id="quick-add-preview" class="quick-add-preview" hidden aria-live="polite"></div>
       <p class="quick-add-hint" id="quick-add-hint" ${(()=>{try{return localStorage.getItem('moa_quick_add_used')==='1'?'hidden':''}catch{return ''}})()}>💡 ${tr('날짜 · 시간 · @장소 · #태그를 자연스럽게 적으면 알아서 채워져요. 예: 금요일 저녁 7시 @홍대 생일파티 #약속')}</p>
      </form>
-     <div class="calendar-meta"><span id="calendar-meta-chips">${renderCalendarMetaChips()}</span><button type="button" id="calendar-tz-badge" class="calendar-tz-badge" hidden aria-label="시간대 설정"></button><span id="sync-status" role="status">연결 중</span></div>
+     <div class="calendar-meta"><span id="calendar-meta-chips">${renderCalendarMetaChips()}</span><button type="button" id="calendar-tz-badge" class="calendar-tz-badge" hidden aria-label="시간대 설정"></button><button type="button" class="quick-add-toggle" id="quick-add-toggle" aria-controls="quick-add-form" aria-expanded="${quickAddOpen}">${tr('빠른 입력')}</button><span id="sync-status" role="status">연결 중</span></div>
      <div id="task-board-view" class="task-board-view" hidden></div>
      <section id="wiki-view" hidden></section>
      <div id="calendar"></div>
@@ -1039,7 +1029,6 @@ function renderShell(){
    <button type="button" id="mobile-sessions-trigger" aria-controls="settings-page">${navIcon('sessions')}<span>접속 <span id="mobile-nav-session-count">0</span></span></button>
    <button type="button" id="mobile-profile-trigger" aria-controls="settings-page">${navIcon('profile')}<span>마이페이지</span></button>
   </nav>
-  <button class="mobile-create-action" id="mobile-create-event" aria-label="선택한 날짜에 새 일정 만들기"><span aria-hidden="true">＋</span></button>
  </div>`;
 
  $('#agenda-wiki').onclick=()=>openWikiPage(selected);
@@ -1049,8 +1038,8 @@ function renderShell(){
  $('#toggle-free-slots')?.addEventListener('click',()=>{showFreeSlots=!showFreeSlots;renderShell();renderCalendar();});
  $('#toggle-assignee-lanes').onclick=()=>{showAssigneeLanes=!showAssigneeLanes;renderCalendar();};
  if($('#sandbox-signup-btn'))$('#sandbox-signup-btn').onclick=()=>exitSandboxToLogin();
- attachOnboardingTemplateHandlers();
  attachQuickAddHandlers();
+ $('#quick-add-toggle').onclick=()=>setQuickAddOpen(!quickAddOpen);
  $('#new-event').onclick=()=>openEvent(null);
  $('#mobile-create-event').onclick=()=>openEvent(null);
  $('#agenda-add').onclick=()=>openEvent(null);
@@ -1331,6 +1320,7 @@ function syncCalendarStreams(){
     try{
      await loadAllSelectedEvents();
      renderCalendar();
+     refreshOpenEventView();
     }catch(e){if(e.status===403&&current?.id===calId)denyCalendarAccess(e.message);else toast(e.message);}
    });
    stream.addEventListener('members',()=>{
@@ -1841,12 +1831,34 @@ function setMobileSearchOpen(open){
  else{input.blur();input.value='';renderEventSearch();}
 }
 
+function searchAssigneeName(e){
+ if(!e.assignee_id||sandboxMode)return '';
+ const roster=getAssigneeRoster(e.calendar_id||current?.id);
+ if(!roster.members&&!roster.failed)roster.promise.then(()=>{if($('#event-search')?.value.trim())scheduleSearchRefresh();});
+ return roster.members?.find(member=>member.id===e.assignee_id)?.name||'';
+}
+let searchRefreshTimer=0;
+function scheduleSearchRefresh(){
+ clearTimeout(searchRefreshTimer);
+ searchRefreshTimer=setTimeout(renderEventSearch,0);
+}
+
+// Say where the match is when the title does not show it.
+function eventSearchHint(e,query){
+ const has=value=>String(value||'').toLocaleLowerCase(locale).includes(query.toLocaleLowerCase(locale));
+ if(has(e.title)||has(e.category))return '';
+ if(has(e.location))return `${tr('장소')} · ${e.location}`;
+ const assignee=searchAssigneeName(e);
+ if(has(assignee))return `${tr('담당자')} · ${assignee}`;
+ return has(e.notes)?tr('메모'):'';
+}
+
 function renderEventSearch(){
  const input=$('#event-search'), box=$('#event-search-results'); if(!input||!box)return;
- const query=input.value.trim().toLocaleLowerCase(locale);
+ const query=input.value.trim();
  if(!query){box.hidden=true;box.innerHTML='';return;}
- const matches=[...events,...monthlyItems].filter(e=>`${e.title||''} ${e.category||''}`.toLocaleLowerCase(locale).includes(query)).slice(0,12);
- box.innerHTML=matches.length?matches.map(e=>e.month?`<button type="button" class="event-search-result" data-search-monthly="${esc(e.id)}"><strong>${esc(e.title)}</strong><span>${e.is_todo?'To Do':'월간 일정'} · ${esc(e.month)}</span></button>`:`<button type="button" class="event-search-result" data-search-event="${esc(e.id)}"><strong>${esc(e.title)}</strong><span>${esc(e.category||'카테고리 없음')} · ${esc(e.start.slice(0,10))}</span></button>`).join(''):'<p class="event-search-empty">검색 결과가 없어요.</p>';
+ const matches=searchEvents([...events,...monthlyItems],query,{locale,assigneeName:searchAssigneeName});
+ box.innerHTML=matches.length?matches.map(e=>e.month?`<button type="button" class="event-search-result" data-search-monthly="${esc(e.id)}"><strong>${esc(e.title)}</strong><span>${e.is_todo?'To Do':'월간 일정'} · ${esc(e.month)}</span></button>`:`<button type="button" class="event-search-result" data-search-event="${esc(e.id)}"><strong>${esc(e.title)}</strong><span>${esc(eventSearchHint(e,query)||e.category||'카테고리 없음')} · ${esc(e.start.slice(0,10))}</span></button>`).join(''):'<p class="event-search-empty">검색 결과가 없어요.</p>';
  box.hidden=false;
 }
 
@@ -2470,6 +2482,8 @@ function renderMonthView(){
    const showWeather=!isOutside&&key>=todayKeyStr;
    const rowStart=col===0||(col>0&&days[i-1].isPad);
    const rowEnd=col===6||(col<6&&days[i+1].isPad);
+   const nextPad=days.slice(i,i+7-col).findIndex(cell=>cell.isPad);
+   const rowSpan=nextPad<0?7-col:nextPad;
    const showMonthWatermark=inNextMonth&&i===0;
 
    return `<div class="day ${isOutside?'outside':''} ${isNextMonthDay?'next-month':''} ${showMonthWatermark?'has-month-watermark':''} ${key===selected?'selected':''} ${holidayClass}" data-date-cell="${key}" data-drop-date="${key}">
@@ -2485,7 +2499,7 @@ function renderMonthView(){
      </div>
     </div>
     <div class="day-events">
-      ${visibleSlots.map(e=>e?renderEventPill(e,true,key,{col,rowStart,rowEnd}):'<div class="event-pill-spacer" aria-hidden="true"></div>').join('')}
+      ${visibleSlots.map(e=>e?renderEventPill(e,true,key,{col,rowStart,rowEnd,rowSpan}):'<div class="event-pill-spacer" aria-hidden="true"></div>').join('')}
       ${hiddenCount>0?`<button class="more-events" data-date="${key}" aria-label="${key}의 모든 일정 보기">+${hiddenCount}개</button>`:''}
     </div>
    </div>`;
@@ -2752,8 +2766,12 @@ function renderEventPill(e,isMonthView=false,monthKey='',meta={}){
   const startTimeKo=e.all_day?'':formatKoreanTime(e.start);
   const showTitle=monthKey===startKey||!multiDay||isWeekStart;
   const showTime=(monthKey===startKey)&&Boolean(startTimeKo);
+  // The title belongs to the first cell but may use every cell the bar covers in this week.
+  let span=1;
+  if(multiDay&&showTitle&&col>=0)while(col+span<=6&&span<(meta.rowSpan??7)&&shiftDate(monthKey,span)<=endKey)span++;
+  const label=`${renderTodoCheck(e)}<span class="event-title">${esc(e.title)}</span>${showTime?`<small class="event-pill-time">${startTimeKo}</small>`:''}`;
   return `<button draggable="true" class="event-pill ${eventColor}${segmentClass} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" aria-label="${esc(e.title)}" title="${esc(e.title)}${startTimeKo?` (${startTimeKo})`:''}">
-   ${showTitle?`${renderTodoCheck(e)}<span class="event-title">${esc(e.title)}</span>${showTime?`<small class="event-pill-time">${startTimeKo}</small>`:''}`:''}
+   ${!showTitle?'':span>1?`<span class="event-bar-label" style="--bar-days:${span}">${label}</span>`:label}
   </button>`;
  }
  return `<button draggable="true" class="event-pill ${eventColor} ${isSelected?'selected-event':''} ${todoClass} ${completedClass} ${cancelledClass}" data-event="${e.id}" aria-selected="${isSelected?'true':'false'}" aria-label="${esc(e.title)}" title="${esc(e.title)}${e.category?` [${esc(e.category)}]`:''}">
@@ -2919,7 +2937,7 @@ function revealMobileAgenda(){
  const cell=document.querySelector(`[data-date-cell="${selected}"]`),agenda=$('#agenda-list')?.closest('.agenda');
  if(!cell||!agenda)return;
  const top=document.querySelector('.calendar-toolbar')?.offsetHeight||0;
- const covers=[...document.querySelectorAll('.mobile-bottom-nav,.site-footer,#mobile-create-event')].map(el=>el.getBoundingClientRect()).filter(r=>r.height);
+ const covers=[...document.querySelectorAll('.mobile-bottom-nav,.site-footer')].map(el=>el.getBoundingClientRect()).filter(r=>r.height);
  const bottom=Math.min(window.innerHeight,...covers.map(r=>r.top));
  const distance=Math.min(agenda.getBoundingClientRect().bottom-bottom,cell.getBoundingClientRect().top-top-4);
  if(distance>0)window.scrollBy({top:distance,behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
@@ -3419,6 +3437,7 @@ window.addEventListener('keydown',e=>{
    const quickInput=$('#quick-add-input');
    if(quickInput){
     e.preventDefault();
+    if(mobileCalendar.matches)setQuickAddOpen(true);
     quickInput.focus();
    }
   }
@@ -3697,9 +3716,68 @@ function openEvent(event,defaultStart,defaultEnd,copying=false){
   };
  }
  if(typeof rememberEventForm==='function')rememberEventForm();
- dlg.showModal();
+ renderEventView(editing,targetCal,readonly);
+ setEventDialogMode(editing?'view':'edit');
+ if(!dlg.open)dlg.showModal();
  dlg.scrollTop=0;
  if(!event&&!readonly)f.elements.title.focus({preventScroll:true});
+}
+
+// Existing events open as a summary; the form behind it is already filled in for editing.
+function setEventDialogMode(mode){
+ const box=$('#event-view');
+ if(!box)return;
+ $('#event-dialog').dataset.mode=mode;
+ box.hidden=mode!=='view';
+ if(mode==='view')$('#event-heading').textContent='일정 보기';
+}
+function eventViewPeriod(e){
+ const {startKey,endKey}=getEventRange(e);
+ const day=key=>dateLabel(new Date(`${key}T12:00:00`));
+ if(e.all_day)return `${day(startKey)}${endKey>startKey?` ~ ${day(endKey)}`:''} · ${tr('하루 종일')}`;
+ const endDay=e.end.slice(0,10);
+ return `${day(startKey)} ${formatKoreanTime(e.start)} ~ ${endDay>startKey?`${day(endDay)} `:''}${formatKoreanTime(e.end)}`;
+}
+function renderEventView(e,cal,readonly){
+ const box=$('#event-view');
+ if(!box||!e)return;
+ const urls=buildMapUrls(e.location||'');
+ const reminder=e.reminder_enabled?$(`#event-reminder-minutes option[value="${Number(e.reminder_minutes)}"]`)?.textContent:'';
+ const state=[e.is_todo?tr(e.completed?'할 일 · 완료':'할 일 · 미완료'):'',e.is_dday?'D-Day':'',e.is_cancelled?tr('취소된 일정'):''].filter(Boolean).join(' · ');
+ const row=(label,html)=>html?`<div><dt>${tr(label)}</dt><dd>${html}</dd></div>`:'';
+ const maps=urls?`<span class="event-view-maps">${[['네이버지도',urls.naver],['카카오맵',urls.kakao],['구글지도',urls.google]].map(([name,url])=>`<a class="event-map-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${tr(name)} ↗</a>`).join('')}</span>`:'';
+ box.innerHTML=`<h2 class="event-view-title ${e.is_cancelled?'is-cancelled':''}"><span class="event-view-dot ${esc(e.color||'sage')}" aria-hidden="true"></span><span>${esc(e.title)}</span></h2>
+  <p class="event-view-period">${esc(eventViewPeriod(e))}</p>
+  ${e.sync_pending?`<p class="muted small">${esc($('#event-sync-status').textContent)}</p>`:''}
+  <dl>${row('일정 상태',esc(state))}${row('캘린더 이름',esc(cal?.name||''))}${row('담당자','<span id="event-view-assignee"></span>')}${row('카테고리',esc(e.category||''))}${row('장소',e.location?`${esc(e.location)}${maps}`:'')}${row('알림 시점',esc(reminder||''))}${row('메모',e.notes?`<span class="event-view-notes">${esc(e.notes)}</span>`:'')}</dl>
+  <div class="dialog-actions"><button type="button" class="secondary" id="event-view-copy" ${$('#copy-event').hidden?'hidden':''}>${tr('일정 복사')}</button>${readonly?'':`<button type="button" class="primary" id="event-view-edit">${tr('일정 수정')}</button>`}</div>`;
+ $('#event-view-copy').onclick=()=>$('#copy-event').click();
+ if(!readonly)$('#event-view-edit').onclick=()=>{
+  setEventDialogMode('edit');
+  $('#event-heading').textContent='일정 수정';
+  $('#event-dialog').scrollTop=0;
+  $('#event-form').elements.title.focus({preventScroll:true});
+ };
+ const assigneeRow=$('#event-view-assignee').closest('div');
+ assigneeRow.hidden=true;
+ if(!e.assignee_id||sandboxMode)return;
+ const roster=getAssigneeRoster(e.calendar_id||current.id);
+ roster.promise.then(()=>{
+  const name=roster.members?.find(member=>member.id===e.assignee_id)?.name;
+  if(!name||editing?.id!==e.id||!assigneeRow.isConnected)return;
+  $('#event-view-assignee').textContent=name;assigneeRow.hidden=false;
+ });
+}
+// Someone else may change or delete the event while its summary is open.
+function refreshOpenEventView(){
+ const dlg=$('#event-dialog');
+ if(!dlg.open||dlg.dataset.mode!=='view'||!editing)return;
+ const latest=events.find(item=>item.id===editing.id);
+ if(!latest){dlg.close();toast(tr('이 일정이 삭제됐어요.'));return;}
+ if(JSON.stringify(latest)===JSON.stringify(editing))return;
+ const comment=$('#event-comment-input').value,top=dlg.scrollTop;
+ openEvent(latest);
+ $('#event-comment-input').value=comment;dlg.scrollTop=top;
 }
 
 $('#event-dialog').addEventListener('click',e=>{
@@ -5038,8 +5116,11 @@ function openHomeViewChooser(){
   <div class="home-view-options">
    <button type="button" data-home-view="calendar">${navIcon('calendar',28)}<strong>${t('달력 모드','Calendar','カレンダー')}</strong><small>${t('날짜별 일정을 달력으로 함께 봐요','See shared events on a calendar','日付ごとの予定をカレンダーで共有')}</small></button>
    <button type="button" data-home-view="todo">${navIcon('todo',28)}<strong>To Do List</strong><small>${t('언제까지 누가 무엇을 할지 목록으로 봐요','Who does what by when, as a list','いつまでに誰が何をするかをリストで')}</small></button>
-  </div>`;
+  </div>${renderOnboardingTemplatesHtml()}`;
  document.body.append(dlg);
+ attachOnboardingTemplateHandlers(dlg.querySelector('#onboarding-templates'),()=>{
+  dlg.close();dlg.remove();saveViewMode('calendar');
+ });
  dlg.addEventListener('cancel',e=>e.preventDefault());
  dlg.querySelectorAll('[data-home-view]').forEach(btn=>btn.onclick=()=>{
   const mode=btn.dataset.homeView;
@@ -5553,6 +5634,14 @@ function renderEventLocationMaps(locationText){
  box.hidden=false;
 }
 $('#event-location-input')?.addEventListener('input',e=>renderEventLocationMaps(e.target.value));
+
+// Phones keep the one-line input folded so the month starts near the top of the screen.
+function setQuickAddOpen(open){
+ quickAddOpen=open;
+ $('#quick-add-form').classList.toggle('is-open',open);
+ $('#quick-add-toggle').setAttribute('aria-expanded',String(open));
+ if(open)$('#quick-add-input').focus();
+}
 
 function attachQuickAddHandlers(){
  const form=$('#quick-add-form');
