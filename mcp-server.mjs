@@ -99,7 +99,7 @@ export async function handleMcp({ req, res, origin, one, all, run, body, apiFor 
  if (req.headers.origin !== undefined && req.headers.origin !== origin) return rpcError(403, -32600, 'Origin not allowed');
  if (req.method !== 'POST') return rpcError(405, -32600, 'Use POST', null, { Allow: 'POST' });
  const session = await authenticateMcp({ one, run }, req.headers.authorization);
- if (!session) return rpcError(401, -32600, 'Sign in to Moa Calendar to continue, or use an access token from Settings > Account > AI connections.', null, { 'WWW-Authenticate': oauthChallenge(origin, Boolean(req.headers.authorization)) });
+ if (!session) return rpcError(401, -32600, 'Sign in to Moa Calendar to continue, or use an access token from Settings > AI connections (MCP).', null, { 'WWW-Authenticate': oauthChallenge(origin, Boolean(req.headers.authorization)) });
  if (overLimit(`mcp:${session.tokenId}`)) return rpcError(429, -32600, 'Too many requests. Try again in a minute.', null, { 'Retry-After': '60' });
 
  let message;

@@ -624,6 +624,8 @@ Object.assign(english, {
  "설정 메뉴": "Settings menu",
  "내 계정": "My account",
  "계정 및 프로필": "Account & profile",
+ "AI 연결 (MCP)": "AI connections (MCP)",
+ "Claude 같은 AI 앱에서 내 캘린더를 보고 관리할 수 있게 연결하세요.": "Connect AI apps such as Claude to view and manage your calendars.",
  "언어 및 지역": "Language & region",
  "나의 공간": "My space",
  "새 캘린더": "New calendar",

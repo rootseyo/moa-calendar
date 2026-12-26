@@ -125,7 +125,7 @@ test('home HTML contains instant calendar workspace skeleton instead of loading 
 
 
 test('settings sections and calendar details support direct access without being indexed', () => {
- for (const path of ['/settings', '/settings/', '/settings/calendars', '/settings/calendars/family', '/settings/icloud', '/settings/google', '/settings/migrate', '/settings/account', '/settings/preferences', '/settings/sessions']) {
+ for (const path of ['/settings', '/settings/', '/settings/calendars', '/settings/calendars/family', '/settings/ai', '/settings/icloud', '/settings/google', '/settings/migrate', '/settings/account', '/settings/preferences', '/settings/sessions']) {
   const res = request(path);
   assert.equal(res.statusCode, 200, path);
   assert.equal(res.headers['X-Robots-Tag'], 'noindex, nofollow', path);

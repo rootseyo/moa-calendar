@@ -2500,7 +2500,11 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 @media(max-width:850px){html:has(#workspace-root[data-current-view=month] #calendar .month-grid){overscroll-behavior-y:contain}}
 
 /* AI connections (ai-connections.js) */
-.ai-guide{display:grid;gap:10px;margin:12px 0}
+#ai-connections-section h3{margin:0}
+#ai-connections-section .ai-list-title{margin:28px 0 8px;padding-top:24px;border-top:1px solid var(--border)}
+#ai-connections-section:lang(ja){word-break:normal}
+#ai-connections-section p{word-break:inherit;overflow-wrap:anywhere}
+.ai-guide{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0}
 .ai-guide p{margin:0}
 .ai-manual{margin-top:12px}
 .ai-manual summary{min-height:44px;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:600}
@@ -2509,7 +2513,7 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .ai-connection-form{display:grid;gap:10px;margin-top:14px}
 .ai-connection-form label{display:grid;gap:6px;margin:0;font-size:12px;font-weight:600}
 .ai-connection-form :is(input,select){width:100%;min-height:44px;font-size:14px}
-.ai-created{display:grid;gap:10px;margin:12px 0;padding:14px;border:1px solid var(--green);border-radius:10px;background:var(--surface-subtle)}
+.ai-created{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:12px 0;padding:14px;border:1px solid var(--green);border-radius:10px;background:var(--surface-subtle)}
 .ai-created p{margin:0}
 .ai-secret{display:grid;gap:5px;min-width:0;font-size:12px}
 .ai-secret>div{display:flex;align-items:center;gap:8px;min-width:0}

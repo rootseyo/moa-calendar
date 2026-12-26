@@ -11,7 +11,7 @@ const COPY = {
   unverified: '앱 이름은 앱이 스스로 알려준 정보예요. 돌아갈 곳의 주소가 내가 쓰는 AI 앱의 주소인지 확인해 주세요.',
   access: '허용할 권한', read: '일정 보기만', readText: '캘린더 목록과 일정을 볼 수 있어요.', write: '일정 보기, 추가, 수정, 삭제', writeText: '공유 캘린더를 바꾸면 다른 멤버에게도 보여요.',
   data: '이 앱에는 내가 볼 수 있는 공유 캘린더의 일정과 메모도 전달돼요. Google에서 가져온 일정은 전달되지 않아요.', privacy: '개인정보 처리방침',
-  revoke: '연결은 365일 동안 유효하고, 설정 > 계정 및 프로필 > AI 연결에서 언제든 해제할 수 있어요.', allow: '허용', deny: '취소', done: 'AI 앱으로 돌아가는 중이에요. 이 창은 닫아도 돼요.',
+  revoke: '연결은 365일 동안 유효하고, 설정 > AI 연결 (MCP)에서 언제든 해제할 수 있어요.', allow: '허용', deny: '취소', done: 'AI 앱으로 돌아가는 중이에요. 이 창은 닫아도 돼요.',
   errorTitle: '연결할 수 없어요', errors: { client: 'AI 앱의 정보를 확인하지 못했어요. AI 앱에서 연결을 다시 시작해 주세요.', request: '연결 요청이 올바르지 않아요. AI 앱에서 연결을 다시 시작해 주세요.', busy: '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.', limit: 'AI 연결을 더 만들 수 없어요. 설정에서 쓰지 않는 연결을 해제한 뒤 다시 시도해 주세요.', account: '로그인한 계정이 바뀌었어요. 페이지를 새로고침해 주세요.', login: '로그인이 만료됐어요. 페이지를 새로고침해 주세요.', credentials: '이메일 또는 비밀번호를 확인해 주세요.', attempts: '로그인 시도가 많아요. 15분 후 다시 시도해 주세요.', other: '잠시 후 다시 시도해 주세요.' }, home: '모아 캘린더로 이동',
  },
  en: {
@@ -24,7 +24,7 @@ const COPY = {
   unverified: 'The app chose this name itself. Check that the address you will return to belongs to the AI app you use.',
   access: 'Access to allow', read: 'View events only', readText: 'See your calendars and events.', write: 'View, add, change and delete events', writeText: 'Other members see changes to shared calendars.',
   data: 'This app also receives events and notes from shared calendars you can open. Events imported from Google are not shared.', privacy: 'Privacy policy',
-  revoke: 'The connection lasts 365 days. You can end it any time in Settings > Account > AI connections.', allow: 'Allow', deny: 'Cancel', done: 'Returning to the AI app. You can close this window.',
+  revoke: 'The connection lasts 365 days. You can end it any time in Settings > AI connections (MCP).', allow: 'Allow', deny: 'Cancel', done: 'Returning to the AI app. You can close this window.',
   errorTitle: 'Could not connect', errors: { client: 'We could not verify the AI app. Start connecting again from the app.', request: 'The connection request is not valid. Start connecting again from the AI app.', busy: 'Too many requests. Try again in a minute.', limit: 'You have reached the limit of AI connections. Disconnect one you do not use in Settings, then try again.', account: 'You are now signed in to a different account. Reload this page.', login: 'Your sign-in has expired. Reload this page.', credentials: 'Check your email and password.', attempts: 'Too many sign-in attempts. Try again in 15 minutes.', other: 'Please try again in a moment.' }, home: 'Go to Moa Calendar',
  },
  ja: {
@@ -37,7 +37,7 @@ const COPY = {
   unverified: 'アプリ名はアプリ自身が申告したものです。移動先がお使いのAIアプリのアドレスか確認してください。',
   access: '許可する権限', read: '予定の表示のみ', readText: 'カレンダー一覧と予定を表示できます。', write: '予定の表示・追加・変更・削除', writeText: '共有カレンダーの変更は他のメンバーにも表示されます。',
   data: '閲覧できる共有カレンダーの予定とメモもこのアプリに渡されます。Googleから取り込んだ予定は渡されません。', privacy: 'プライバシーポリシー',
-  revoke: '連携は365日間有効で、設定のアカウント画面にある「AI連携」からいつでも解除できます。', allow: '許可', deny: 'キャンセル', done: 'AIアプリに戻ります。このウィンドウは閉じてもかまいません。',
+  revoke: '連携は365日間有効で、設定の「AI連携 (MCP)」からいつでも解除できます。', allow: '許可', deny: 'キャンセル', done: 'AIアプリに戻ります。このウィンドウは閉じてもかまいません。',
   errorTitle: '連携できませんでした', errors: { client: 'AIアプリの情報を確認できませんでした。アプリからもう一度連携してください。', request: '連携リクエストが正しくありません。AIアプリからもう一度連携してください。', busy: 'リクエストが多すぎます。しばらくしてからお試しください。', limit: 'AI連携の上限に達しました。設定で使わない連携を解除してからお試しください。', account: 'ログイン中のアカウントが変わりました。ページを再読み込みしてください。', login: 'ログインの有効期限が切れました。ページを再読み込みしてください。', credentials: 'メールアドレスとパスワードを確認してください。', attempts: 'ログインの試行回数が多すぎます。15分後にお試しください。', other: 'しばらくしてからもう一度お試しください。' }, home: 'モアカレンダーへ',
  },
 };

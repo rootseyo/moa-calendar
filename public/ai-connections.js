@@ -1,8 +1,8 @@
-// "AI connections" in Settings > Account. Copy lives here (not in translations.js) because this file is served
+// Settings > AI connections (MCP). Copy lives here (not in translations.js) because this file is served
 // as is in every language.
 export const aiConnectionCopy = {
  ko: {
-  title: 'AI 연결', description: 'MCP를 지원하는 AI 앱에서 내 캘린더를 보거나 관리할 수 있어요. 연결한 AI 앱에는 내가 볼 수 있는 공유 캘린더의 일정과 메모도 전달돼요. Google에서 가져온 일정은 전달되지 않아요.',
+  howTo: '연결 방법', connected: '연결된 AI', privacy: '연결한 AI 앱에는 내가 볼 수 있는 공유 캘린더의 일정과 메모도 전달돼요. Google에서 가져온 일정은 전달되지 않아요.',
   steps: 'AI 앱의 MCP 또는 커넥터 설정에 서버 주소를 넣고 연결을 시작하면 브라우저가 열려요. 로그인하고 권한을 고른 뒤 허용하면 연결돼요.', signInCommand: 'Claude Code에서 실행할 명령', signInAfter: '명령을 실행한 뒤 Claude Code에서 /mcp를 열어 moa-calendar 로그인을 선택하세요.',
   manual: '토큰으로 연결하기', manualText: '브라우저 로그인을 지원하지 않는 AI 앱에서는 토큰을 만들어 직접 등록하세요.', viaLogin: '브라우저에서 승인', viaToken: '토큰',
   name: '연결 이름', namePlaceholder: '예: Claude Code', access: '권한', read: '일정 보기만', write: '일정 보기, 추가, 수정, 삭제',
@@ -14,7 +14,7 @@ export const aiConnectionCopy = {
   confirm: name => `${name} 연결을 해제할까요? 이 연결을 쓰는 AI는 더 이상 캘린더에 접근할 수 없어요.`, revoked: '연결을 해제했어요.',
  },
  en: {
-  title: 'AI connections', description: 'Let an AI app that supports MCP view or manage your calendars. It also receives events and notes from shared calendars you can open. Events imported from Google are not shared.',
+  howTo: 'How to connect', connected: 'Connected AI apps', privacy: 'A connected AI app also receives events and notes from shared calendars you can open. Events imported from Google are not shared.',
   steps: 'Add the server address in your AI app under MCP or connectors and start connecting. A browser opens: sign in, choose the access and allow it.', signInCommand: 'Command for Claude Code', signInAfter: 'After running it, open /mcp in Claude Code and sign in to moa-calendar.',
   manual: 'Connect with a token', manualText: 'If your AI app cannot sign in through the browser, create a token and register it yourself.', viaLogin: 'Approved in browser', viaToken: 'Token',
   name: 'Connection name', namePlaceholder: 'e.g. Claude Code', access: 'Access', read: 'View events only', write: 'View, add, change and delete events',
@@ -26,7 +26,7 @@ export const aiConnectionCopy = {
   confirm: name => `Disconnect ${name}? The AI using it will lose access to your calendars.`, revoked: 'Disconnected.',
  },
  ja: {
-  title: 'AI連携', description: 'MCP対応のAIアプリからカレンダーを表示・管理できます。閲覧できる共有カレンダーの予定とメモもAIアプリに渡されます。Googleから取り込んだ予定は渡されません。',
+  howTo: '連携方法', connected: '連携中のAI', privacy: '閲覧できる共有カレンダーの予定とメモも、連携したAIアプリに渡されます。Googleから取り込んだ予定は渡されません。',
   steps: 'AIアプリのMCPまたはコネクター設定にサーバーアドレスを入力して連携を始めると、ブラウザーが開きます。ログインし、権限を選んで許可してください。', signInCommand: 'Claude Codeで実行するコマンド', signInAfter: '実行後、Claude Codeで/mcpを開き、moa-calendarにログインしてください。',
   manual: 'トークンで連携', manualText: 'ブラウザーでのログインに対応していないAIアプリでは、トークンを作成して登録してください。', viaLogin: 'ブラウザーで許可', viaToken: 'トークン',
   name: '連携名', namePlaceholder: '例: Claude Code', access: '権限', read: '予定の表示のみ', write: '予定の表示・追加・変更・削除',
@@ -70,9 +70,9 @@ export function createAiConnections({ root, api, toast, locale, esc, confirm = m
  const formatDate = value => formatter.format(new Date(value));
  const url = `${location.origin}/mcp`;
  let request = 0;
- root.innerHTML = `<div class="section-title"><h3>${copy.title}</h3></div><p class="muted small">${copy.description}</p>
-  <div class="ai-guide"><p class="muted small">${copy.steps}</p>${copyRow(copy, esc, copy.address, url)}${copyRow(copy, esc, copy.signInCommand, claudeCodeCommand(url))}<p class="muted small">${copy.signInAfter}</p></div>
-  <div data-ai-list aria-live="polite"></div>
+ root.innerHTML = `<h3>${copy.howTo}</h3>
+  <div class="ai-guide"><p class="muted small">${copy.steps}</p>${copyRow(copy, esc, copy.address, url)}${copyRow(copy, esc, copy.signInCommand, claudeCodeCommand(url))}<p class="muted small">${copy.signInAfter}</p><p class="muted small">${copy.privacy}</p></div>
+  <h3 class="ai-list-title">${copy.connected}</h3><div data-ai-list aria-live="polite"></div>
   <details class="ai-manual"><summary>${copy.manual}</summary><p class="muted small">${copy.manualText}</p><div data-ai-new></div>
   <form class="ai-connection-form"><label>${copy.name}<input name="name" maxlength="50" autocomplete="off" placeholder="${copy.namePlaceholder}" required></label>
   <label>${copy.access}<select name="access"><option value="read">${copy.read}</option><option value="write">${copy.write}</option></select></label>

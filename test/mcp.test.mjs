@@ -204,6 +204,15 @@ test('each connection is rate limited on its own', () => {
  assert.equal(overLimit('a', { now: 61_000 }), false);
 });
 
+test('AI connections have their own place in the settings menu', () => {
+ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+ const html = read('../public/index.html');
+ assert.match(html, /<a href="\/settings\/ai" data-settings-section="ai">/);
+ assert.match(html, /<option value="ai">/);
+ assert.match(html, /data-settings-panel="ai" hidden><div [^>]*id="ai-connections-section"/);
+ assert.match(read('../public/app.js'), /if\(section==='ai'\)aiConnections\?\.load\(\)/);
+});
+
 test('the settings section escapes names and offers a ready command', async () => {
  const { aiConnectionCopy, renderConnections, renderNewConnection } = await import('../public/ai-connections.js');
  assert.deepEqual(Object.keys(aiConnectionCopy.en), Object.keys(aiConnectionCopy.ko));

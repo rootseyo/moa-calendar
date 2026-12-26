@@ -1,17 +1,17 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261227-event-view-v1';
-import { english, assigneeCopy } from './translations.js?v=20261227-event-view-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261227-ai-menu-v1';
+import { english, assigneeCopy } from './translations.js?v=20261227-ai-menu-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20261227-event-view-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20261227-ai-menu-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
 import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261227-event-view-v1';
-import { createAiConnections } from './ai-connections.js?v=20261227-event-view-v1';
-import { initMonthScroll } from './month-scroll.js?v=20261227-event-view-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261227-ai-menu-v1';
+import { createAiConnections } from './ai-connections.js?v=20261227-ai-menu-v1';
+import { initMonthScroll } from './month-scroll.js?v=20261227-ai-menu-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -790,6 +790,7 @@ function getCalendarFooterText(){
 
 const settingsSections={
  calendars:{title:'캘린더 관리',description:'함께 쓰는 캘린더와 연결된 외부 캘린더를 관리하세요.'},
+ ai:{title:'AI 연결 (MCP)',description:'Claude 같은 AI 앱에서 내 캘린더를 보고 관리할 수 있게 연결하세요.'},
  icloud:{title:'iCloud 캘린더 연동',description:'Apple 캘린더의 일정을 모아에서도 편하게 확인하세요.'},
  migrate:{title:'캘린더 모으기',description:'여러 캘린더의 일정을 기존 모아 캘린더로 가져오세요.'},
  google:{title:'Google 캘린더 가져오기',description:'원하는 기간의 일정을 새 캘린더로 가져오세요.'},
@@ -815,7 +816,7 @@ function initializeSettingsPage(){
  $('[data-profile-action="create"]').hidden=true;
  document.querySelectorAll('[data-settings-icon]').forEach(el=>{
   const kind=el.dataset.settingsIcon;
-  const extra={cloud:'<path d="M7 18a5 5 0 1 1 1-10 6 6 0 0 1 11 3 3.5 3.5 0 0 1-1 7Z"/>',import:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',preferences:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>'};
+  const extra={ai:'<path d="M11 3.5 12.9 9l5.6 2-5.6 2L11 18.5 9.1 13l-5.6-2 5.6-2ZM18.5 15.5v5M16 18h5"/>',cloud:'<path d="M7 18a5 5 0 1 1 1-10 6 6 0 0 1 11 3 3.5 3.5 0 0 1-1 7Z"/>',import:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',preferences:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>'};
   el.innerHTML=extra[kind]?`<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${extra[kind]}</svg>`:navIcon(kind);
  });
  $('#settings-page').addEventListener('click',e=>{
@@ -872,8 +873,9 @@ function openSettingsPage(section='calendars',updateUrl=true,calendarIdent=''){
   $('#icloud-connect-error').textContent='';$('#icloud-sync-status-msg').textContent='';
   switchIntegrationTab('icloud');loadCalendarIntegrations();
  }
+ if(section==='ai')aiConnections?.load();
  if(section==='account'){
-  loginDevices?.load();aiConnections?.load();
+  loginDevices?.load();
   renderMobileProfile();updateWeatherSettingsUI();$('#profile-name-input').value=me.user.name;$('#profile-name-error').textContent='';
  }
  if(section==='google')prepareGoogleImport();
