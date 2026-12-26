@@ -1140,7 +1140,7 @@ body.settings-open{background:#f5f7f8}
  .settings-card .external-calendar-management-row>small{display:none}.settings-card .calendar-management-name small{font-size:10px}
  .settings-card .integration-notice-box{padding:16px}.settings-card .integration-notice-box strong{font-size:13px}.settings-card input:not([type=checkbox]):not([type=radio]),.settings-card select{font-size:16px;min-height:48px}
  .settings-card .primary{min-height:48px}.apple-password-guide h3{font-size:19px}.settings-help summary{min-height:44px;display:list-item;line-height:1.8}.settings-card .linked-account-item{flex-wrap:wrap}.settings-card .linked-account-item .text-button,.settings-card .linked-account-item .link-btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
- .settings-open #toast{bottom:24px}.settings-card .icloud-cal-controls select{font-size:13px}.settings-card .integration-card-actions button{min-height:44px}.settings-card .presence-person{flex-wrap:wrap;gap:8px}
+ .settings-open #toast{bottom:calc(46px + env(safe-area-inset-bottom))}.settings-card .icloud-cal-controls select{font-size:13px}.settings-card .integration-card-actions button{min-height:44px}.settings-card .presence-person{flex-wrap:wrap;gap:8px}
 }
 @media(prefers-reduced-motion:reduce){.settings-page *{transition:none!important}}
 .settings-page.access-concealed{visibility:hidden}
@@ -2253,8 +2253,9 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 .site-donate{display:inline-flex;align-items:center;gap:4px;padding:4px 12px;border-radius:999px;color:var(--green);font-weight:700;text-decoration:none}
 .site-donate:is(:hover,:focus-visible){background:color-mix(in srgb,var(--green) 14%,transparent);text-decoration:underline}
 @media(max-width:600px){
- body{padding-bottom:calc(30px + 68px + env(safe-area-inset-bottom))}
- .site-footer{bottom:calc(68px + env(safe-area-inset-bottom));height:30px;padding-bottom:0}
+ /* Sits above the bottom menu where there is one; settings and signed-out pages have none. */
+ body:not(.settings-open):has(.mobile-bottom-nav){padding-bottom:calc(30px + 68px + env(safe-area-inset-bottom))}
+ body:not(.settings-open):has(.mobile-bottom-nav) .site-footer{bottom:calc(68px + env(safe-area-inset-bottom));height:30px;padding-bottom:0}
  .mobile-create-action{bottom:calc(114px + env(safe-area-inset-bottom))}
  #toast{bottom:calc(178px + env(safe-area-inset-bottom))}
 }
