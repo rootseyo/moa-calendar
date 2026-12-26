@@ -317,3 +317,16 @@ export function moveEventIdByStep(orderedIds = [], eventId, delta = 0) {
  list.splice(toIdx, 0, item);
  return list;
 }
+
+// Matches the title, category, location, notes and assignee. Title matches come first.
+export function searchEvents(list = [], query = '', { locale, assigneeName = () => '', limit = 12 } = {}) {
+  const needle = String(query).trim().toLocaleLowerCase(locale);
+  if (!needle) return [];
+  const has = value => String(value || '').toLocaleLowerCase(locale).includes(needle);
+  const inTitle = [], elsewhere = [];
+  for (const item of list) {
+    if (has(item.title)) inTitle.push(item);
+    else if (has(item.category) || has(item.location) || has(item.notes) || has(assigneeName(item))) elsewhere.push(item);
+  }
+  return [...inTitle, ...elsewhere].slice(0, limit);
+}
