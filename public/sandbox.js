@@ -301,6 +301,7 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
           is_cancelled: Boolean(data.is_cancelled),
           reminder_enabled: Boolean(data.reminder_enabled),
           reminder_minutes: Number(data.reminder_minutes || 10),
+          money: data.money || null,
           version: 1,
           user_created: true,
         };
@@ -339,6 +340,7 @@ export function createSandboxStore(storage = null, baseDate = new Date(), locale
         is_cancelled: data.is_cancelled !== undefined ? Boolean(data.is_cancelled) : prev.is_cancelled,
         reminder_enabled: data.reminder_enabled !== undefined ? Boolean(data.reminder_enabled) : prev.reminder_enabled,
         reminder_minutes: data.reminder_minutes !== undefined ? Number(data.reminder_minutes) : prev.reminder_minutes,
+        money: data.money !== undefined ? data.money : prev.money,
         version: (prev.version || 1) + 1,
         user_created: true,
       };

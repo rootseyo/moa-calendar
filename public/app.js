@@ -1,17 +1,19 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261227-ai-menu-v1';
-import { english, assigneeCopy } from './translations.js?v=20261227-ai-menu-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261227-money-v1';
+import { english, assigneeCopy } from './translations.js?v=20261227-money-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20261227-ai-menu-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20261227-money-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261208-tz-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261227-money-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261227-ai-menu-v1';
-import { createAiConnections } from './ai-connections.js?v=20261227-ai-menu-v1';
-import { initMonthScroll } from './month-scroll.js?v=20261227-ai-menu-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261227-money-v1';
+import { createAiConnections } from './ai-connections.js?v=20261227-money-v1';
+import { createMoneyField, moneyCopyFor, moneyState, monthlyMoney, renderMonthlyMoney, settleLabel, signedWon } from './event-money.js?v=20261227-money-v1';
+import { startUsageClicks } from './usage-clicks.js?v=20261227-money-v1';
+import { initMonthScroll } from './month-scroll.js?v=20261227-money-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -41,6 +43,13 @@ const boardInbox=typeof createBoardAndInboxController==='function'?createBoardAn
 function trackFunnel(eventName,meta){
  try{window.MoaAnalytics?.track(eventName,meta);}catch{}
 }
+startUsageClicks({
+ isActive:()=>Boolean(me?.user)&&!sandboxMode&&!me.user.id?.startsWith('demo:'),
+ isMobile:()=>!fillCalendar.matches,
+ storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},
+ // keepalive lets the report finish while the page is being left. A lost report is fine, so errors are ignored.
+ send:report=>{fetch('/api/usage/clicks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(report),keepalive:true}).catch(()=>{});},
+});
 function isKakaoInApp(){
  try{return /KAKAOTALK/i.test(navigator.userAgent||'');}catch{return false;}
 }
@@ -290,7 +299,8 @@ async function migrateSandboxEventsIfAny(){
      is_dday:Boolean(ev.is_dday),
      is_cancelled:Boolean(ev.is_cancelled),
      reminder_enabled:Boolean(ev.reminder_enabled),
-     reminder_minutes:Number(ev.reminder_minutes||10)
+     reminder_minutes:Number(ev.reminder_minutes||10),
+     money:ev.money||null
     });
     migrated++;
    }catch{}
@@ -1003,6 +1013,7 @@ function renderShell(){
       <button type="button" class="desktop-settings-trigger secondary" id="desktop-settings-trigger" aria-label="캘린더 설정 열기" aria-controls="settings-page"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m10 3-.7 2.4-2 .9L5 5.6 3 9l1.8 1.7v2.6L3 15l2 3.4 2.3-.7 2 .9L10 21h4l.7-2.4 2-.9 2.3.7 2-3.4-1.8-1.7v-2.6L21 9l-2-3.4-2.3.7-2-.9L14 3Z"/><circle cx="12" cy="12" r="3"/></svg><span>설정</span></button>
      </div>
      <section id="monthly-items" class="monthly-items ${monthlyCollapsed?'collapsed':''}" aria-labelledby="monthly-items-heading"></section>
+     <section id="money-summary" class="monthly-items money-summary" aria-labelledby="money-summary-heading" hidden></section>
      <section class="presence-card">
       <div class="section-title"><h3>지금 함께 보는 중</h3><span id="session-count" class="count">0</span></div>
       <p class="muted small">이 캘린더에 접속한 세션이에요.</p>
@@ -1902,6 +1913,22 @@ function renderMonthlyItems(){
  section.querySelectorAll('[data-monthly-check]').forEach(input=>input.onchange=()=>toggleMonthlyItem(input));
 }
 
+// Income and expenses written on this month's events. Hidden until at least one event has an amount.
+let moneyFilter='',moneyCollapsed=false;
+function renderMoneySummary(){
+ const section=$('#money-summary');if(!section)return;
+ const summary=monthlyMoney(events,visibleMonth());
+ section.hidden=!current||!summary.count;
+ if(section.hidden){section.replaceChildren();return;}
+ section.innerHTML=renderMonthlyMoney({summary,filter:moneyFilter,collapsed:moneyCollapsed,locale,esc,dayLabel:e=>dateLabel(new Date(`${e.start.slice(0,10)}T12:00:00`))});
+ section.querySelector('[data-money-toggle]').onclick=()=>{moneyCollapsed=!moneyCollapsed;renderMoneySummary();$('#money-summary [data-money-toggle]').focus();};
+ section.querySelectorAll('[data-money-filter]').forEach(button=>button.onclick=()=>{
+  const name=button.dataset.moneyFilter;
+  moneyFilter=moneyFilter===name?'':name;renderMoneySummary();$(`#money-summary [data-money-filter=${name}]`).focus();
+ });
+ section.querySelectorAll('[data-money-event]').forEach(button=>button.onclick=()=>openEvent(events.find(e=>e.id===button.dataset.moneyEvent)));
+}
+
 async function toggleMonthlyItem(input){
  const item=monthlyItems.find(item=>item.id===input.dataset.monthlyCheck);
  if(!item||monthlyChecking.has(item.id))return;
@@ -2079,6 +2106,7 @@ function renderCalendar(){
  const freeSlots=$('#toggle-free-slots');
  if(freeSlots)freeSlots.hidden=isAssigneeView();
   renderMonthlyItems();
+ renderMoneySummary();
  renderDdayWidgets();
 
  if(!current){
@@ -3311,7 +3339,8 @@ async function copyAndPasteEvent(targetDate){
   is_dday:Boolean(copiedEvent.is_dday),
   is_cancelled:Boolean(copiedEvent.is_cancelled),
   completed:Boolean(copiedEvent.completed),
-  notes:copiedEvent.notes||''
+  notes:copiedEvent.notes||'',
+  money:copiedEvent.money?{...copiedEvent.money,settled:false}:null
  };
 
  try{
@@ -3353,7 +3382,7 @@ async function deleteEventById(ev){
   renderCalendar();
   // Undo re-creates the event (a "this and future" series delete can't be restored as one event, so no undo there)
   toast(translateMessage('일정을 삭제했어요.'),deletedSeriesFuture?{}:{action:{label:undoLabel(),onClick:async()=>{
-   const restore={title:ev.title,start:ev.start,end:ev.end,color:ev.color,all_day:Boolean(ev.all_day),category:ev.category||'',notes:ev.notes||'',location:ev.location||'',is_todo:Boolean(ev.is_todo),is_dday:Boolean(ev.is_dday),is_cancelled:Boolean(ev.is_cancelled),reminder_enabled:Boolean(ev.reminder_enabled),reminder_minutes:ev.reminder_minutes||10};
+   const restore={title:ev.title,start:ev.start,end:ev.end,color:ev.color,all_day:Boolean(ev.all_day),category:ev.category||'',notes:ev.notes||'',location:ev.location||'',is_todo:Boolean(ev.is_todo),is_dday:Boolean(ev.is_dday),is_cancelled:Boolean(ev.is_cancelled),reminder_enabled:Boolean(ev.reminder_enabled),reminder_minutes:ev.reminder_minutes||10,money:ev.money||null};
    try{
     await api(`/api/calendars/${targetCalId}/events`,'POST',withUtcEventPayload(restore));
     await loadAllSelectedEvents();
@@ -3646,6 +3675,7 @@ async function loadEventAssignees(calendarId,assigneeId){
  field.disabled=calendarIsReadOnly(calendars.find(cal=>cal.id===calendarId))||Boolean(editing?.sync_pending);
 }
 
+const moneyField=createMoneyField({form:$('#event-form'),root:$('#event-money-field'),locale});
 function openEvent(event,defaultStart,defaultEnd,copying=false){
  if(!current)return;
  editing=event&&!copying?{...event}:null;
@@ -3668,6 +3698,7 @@ function openEvent(event,defaultStart,defaultEnd,copying=false){
  if(f.elements.location)f.elements.location.value=event?.location||'';
  if(typeof renderEventLocationMaps==='function')renderEventLocationMaps(event?.location||'');
  f.elements.notes.value=event?.notes||'';
+ moneyField.set(event?.money?{...event.money,settled:!copying&&event.money.settled}:null);
 
  const calSelect=$('#event-calendar-select');
  const calSelectLabel=$('#event-calendar-select-label');
@@ -3751,9 +3782,10 @@ function renderEventView(e,cal,readonly){
  box.innerHTML=`<h2 class="event-view-title ${e.is_cancelled?'is-cancelled':''}"><span class="event-view-dot ${esc(e.color||'sage')}" aria-hidden="true"></span><span>${esc(e.title)}</span></h2>
   <p class="event-view-period">${esc(eventViewPeriod(e))}</p>
   ${e.sync_pending?`<p class="muted small">${esc($('#event-sync-status').textContent)}</p>`:''}
-  <dl>${row('일정 상태',esc(state))}${row('캘린더 이름',esc(cal?.name||''))}${row('담당자','<span id="event-view-assignee"></span>')}${row('카테고리',esc(e.category||''))}${row('장소',e.location?`${esc(e.location)}${maps}`:'')}${row('알림 시점',esc(reminder||''))}${row('메모',e.notes?`<span class="event-view-notes">${esc(e.notes)}</span>`:'')}</dl>
+  <dl>${row('일정 상태',esc(state))}${row('캘린더 이름',esc(cal?.name||''))}${row('담당자','<span id="event-view-assignee"></span>')}${row('카테고리',esc(e.category||''))}${row('장소',e.location?`${esc(e.location)}${maps}`:'')}${row(moneyCopyFor(locale).label,e.money?`<span class="event-view-money"><strong>${signedWon(e.money.kind==='income'?e.money.amount:-e.money.amount,locale)}</strong> · ${moneyState(e.money,locale)}</span>${readonly?'':` <button type="button" class="text-button" id="event-money-settle">${settleLabel(e.money,locale)}</button>`}`:'')}${row('알림 시점',esc(reminder||''))}${row('메모',e.notes?`<span class="event-view-notes">${esc(e.notes)}</span>`:'')}</dl>
   <div class="dialog-actions"><button type="button" class="secondary" id="event-view-copy" ${$('#copy-event').hidden?'hidden':''}>${tr('일정 복사')}</button>${readonly?'':`<button type="button" class="primary" id="event-view-edit">${tr('일정 수정')}</button>`}</div>`;
  $('#event-view-copy').onclick=()=>$('#copy-event').click();
+ if($('#event-money-settle'))$('#event-money-settle').onclick=()=>toggleMoneySettled(e);
  if(!readonly)$('#event-view-edit').onclick=()=>{
   setEventDialogMode('edit');
   $('#event-heading').textContent='일정 수정';
@@ -3769,6 +3801,17 @@ function renderEventView(e,cal,readonly){
   if(!name||editing?.id!==e.id||!assigneeRow.isConnected)return;
   $('#event-view-assignee').textContent=name;assigneeRow.hidden=false;
  });
+}
+async function toggleMoneySettled(ev){
+ const button=$('#event-money-settle');
+ button.disabled=true;
+ try{
+  await api(`/api/calendars/${ev.calendar_id||current.id}/events/${ev.id}`,'PUT',withUtcEventPayload({title:ev.title,start:ev.start,end:ev.end,color:ev.color,all_day:Boolean(ev.all_day),category:ev.category||'',notes:ev.notes||'',version:ev.version,money:{...ev.money,settled:!ev.money.settled}}));
+  toast(moneyCopyFor(locale).saved);
+ }catch(error){toast(error.message);}
+ await loadAllSelectedEvents();
+ renderCalendar();refreshOpenEventView();
+ if(button.isConnected)button.disabled=false;
 }
 // Someone else may change or delete the event while its summary is open.
 function refreshOpenEventView(){
@@ -3852,6 +3895,8 @@ $('#event-form').onsubmit=async e=>{
   b.start=`${b.start_date}T00:00`;
   b.end=`${b.end_date}T00:00`;
  }
+ for(const name of ['money_kind','money_amount','money_settled'])delete b[name];
+ try{b.money=moneyField.read();}catch(err){f.querySelector('.form-error').textContent=err.message;return;}
  if(editing)b.version=editing.version;
  const targetCalId=$('#event-calendar-select')?.value||defaultCalendar()?.id;
  if(!targetCalId){f.querySelector('.form-error').textContent='편집할 수 있는 캘린더가 없어요.';return;}

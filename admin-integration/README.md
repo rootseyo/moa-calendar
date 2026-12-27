@@ -43,3 +43,9 @@ CREATE TABLE IF NOT EXISTS admin_actions (
   - `PATCH /api/admin/schedule/users`: 사용자 상태 변경 (`ACTIVE` / `SUSPENDED`)
   - `GET /api/admin/schedule/calendars`: 캘린더 목록 조회
   - `PATCH /api/admin/schedule/calendars`: 캘린더 상태 변경 (`ACTIVE` / `ARCHIVED`)
+  - `GET /api/admin/schedule/clicks?days=7|30|90`: 기능별 클릭 통계 (`usage_clicks` 읽기 전용)
+
+## 4. 기능 클릭 통계 (`usage_clicks`)
+- 하루·기능·화면 종류(`mobile`/`desktop`)별 합계만 저장합니다. 사용자나 캘린더 식별자는 없습니다.
+- `clicks`: 클릭 수. `browsers`: 그날 해당 기능을 처음 쓴 브라우저 수(브라우저가 스스로 알린 값).
+- 기능 이름 목록은 `public/usage-clicks.js`에 있습니다. 이름을 추가하면 `../admin`의 `src/lib/schedule-click-features.ts`에 한글 이름도 추가하세요.

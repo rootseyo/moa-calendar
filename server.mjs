@@ -5,6 +5,9 @@ import { clientAddress } from './client-address.mjs';
 import { createAttemptLimiter } from './login-limit.mjs';
 import { handleOAuthClient, handleOAuthConsent } from './mcp-oauth.mjs';
 import { createMcpToken, listMcpTokens, revokeMcpToken } from './mcp-tokens.mjs';
+import { loadCalendarMoney, parseEventMoney, saveEventMoney, saveSeriesMoney } from './event-money.mjs';
+import { overLimit } from './rate-limit.mjs';
+import { recordUsageClicks } from './usage-clicks.mjs';
 import { db, query, transaction } from './db.mjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { servePublicPage } from './public-pages.mjs';
@@ -925,6 +928,11 @@ async function handleRequest(req,res){
    return json({ok:true,ended:ended.length});
   }
   fail(405,'허용되지 않은 요청입니다.');
+ }
+ if(p==='/api/usage/clicks'&&req.method==='POST'){
+  if(overLimit(`usage:${user.id}`,{max:20}))fail(429,'요청이 너무 많아요. 잠시 후 다시 시도해 주세요.');
+  await recordUsageClicks({run},await body(req));
+  return json({ok:true});
  }
  const mcpToken=p.match(/^\/api\/me\/mcp-tokens(?:\/([\w-]+))?$/);
  if(mcpToken){
@@ -1948,7 +1956,9 @@ async function handleRequest(req,res){
  if(kind==='events' && req.method==='GET'){
   const displayTz=resolveTimeZone({userTimeZone:user.timezone,workspaceTimeZone:m.workspace_timezone});
   const rows=await all(`SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date, j.event_id IS NOT NULL AS sync_pending, j.last_error AS sync_error FROM events e LEFT JOIN calendar_move_jobs j ON j.event_id=e.id WHERE e.calendar_id=$1 ORDER BY COALESCE(e.start_date,(e.start_at AT TIME ZONE $2)::date), e.sort_order ASC NULLS LAST, COALESCE(e.start_at,(e.start_date::timestamp AT TIME ZONE $2)), e.id`,id,displayTz);
-  return json(rows.map(ev=>projectEventToTimeZone(ev,displayTz)));
+  // Amounts are only for people who can edit this calendar, and never for connected AI apps.
+  const money=role==='viewer'||req[INTERNAL_USER]?new Map():await loadCalendarMoney({all},id);
+  return json(rows.map(ev=>({...projectEventToTimeZone(ev,displayTz),...(money.has(ev.id)?{money:money.get(ev.id)}:{})})));
  }
  if(kind==='events' && eventId==='reorder' && req.method==='PUT'){
   await writeAccess(id,user);
@@ -1995,6 +2005,7 @@ async function handleRequest(req,res){
  if((req.method==='PUT')!==Boolean(eventId))fail(400,'잘못된 일정 요청입니다.');
  if(b.timezone!==undefined&&b.timezone!==null&&b.timezone!==''&&!isValidTimeZone(b.timezone))fail(400,'올바른 시간대를 선택해 주세요.');
  const eventTz=resolveTimeZone({userTimeZone:b.timezone||user.timezone,workspaceTimeZone:m.workspace_timezone});
+ const money=req[INTERNAL_USER]?undefined:parseEventMoney(b.money);
  const category=typeof b.category==='string'?b.category.trim():'';
  const location=typeof b.location==='string'?b.location.replace(/[\x00-\x1f\x7f]/g,'').trim():(existing?.location||'');
  if(location.length>200)fail(400,'장소는 최대 200자까지 입력할 수 있습니다.');
@@ -2063,6 +2074,7 @@ async function handleRequest(req,res){
    await client.query('INSERT INTO calendar_move_jobs(event_id,source_calendar_id,target_calendar_id,source_external_id,remote_url,remote_etag) VALUES($1,$2,$3,$4,$5,$6)',[eventId,id,targetId,mapping?.external_calendar_id||null,mapping?.external_object_url||null,mapping?.etag||null]);
    await client.query('DELETE FROM external_event_mappings WHERE local_event_id=$1',[eventId]);
    await client.query('UPDATE events SET calendar_id=$1,title=$2,start=$3,"end"=$4,start_at=$5,end_at=$6,start_date=$7,end_date=$8,color=$9,notes=$10,category=$11,all_day=$12,is_todo=$13,completed=$14,reminder_enabled=$15,reminder_minutes=$16,is_dday=$17,is_cancelled=$18,location=$19,version=version+1,assignee_id=$21 WHERE id=$20',[targetId,b.title.trim(),parsedRange.start,parsedRange.end,parsedRange.startAt,parsedRange.endAt,parsedRange.startDate,parsedRange.endDate,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,eventId,assigneeId]);
+   await saveEventMoney(client,eventId,money);
    });return true;
   });
   if(!lockedMove)fail(409,'iCloud 동기화가 진행 중입니다. 잠시 후 다시 이동해 주세요.');
@@ -2080,7 +2092,9 @@ async function handleRequest(req,res){
     }else{
      await client.query('UPDATE events SET title=$1,color=$2,notes=$3,category=$4,is_todo=$5,is_dday=$6,is_cancelled=$7,reminder_enabled=$8,reminder_minutes=$9,location=$10,updated_by=$11,version=version+1,assignee_id=CASE WHEN $16 THEN $17 ELSE assignee_id END WHERE calendar_id=$12 AND series_id=$13 AND start_at>=$14::timestamptz AND id<>$15',[b.title.trim(),b.color,b.notes,category,isTodo,isDday,isCancelled,reminderEnabled,reminderMinutes,location,user.id,id,existing.series_id,existing.start_at,eventId,b.assignee_id!==undefined,assigneeId]);
     }
+    await saveSeriesMoney(client,{event:existing,calendarId:id,money});
    }
+   await saveEventMoney(client,eventId,money);
   });
   await syncTodoCard(eventId,user.id,existing.is_todo,eventTz);syncEngine.pushLocalEventToExternal(eventId,'update',{calendarId:id,eventData:{id:eventId,title:b.title.trim(),start:parsedRange.start,end:parsedRange.end,start_at:parsedRange.startAt,end_at:parsedRange.endAt,start_date:parsedRange.startDate,end_date:parsedRange.endDate,all_day:allDay,notes:b.notes,location,version:existing.version+1}}).catch(e=>console.warn('Two-way sync update failed:',e.message));recordCalendarActivity(run,{calendarId:id,eventId,actorId:user.id,actorName:user.name,action:'update',summary:`'${b.title.trim()}' 일정을 수정했어요.`});notifyCalendarActivity({all,run},{calendarId:id,calendarName:m.name,actorUserId:user.id,actorName:user.name,action:'update',eventTitle:b.title.trim()}).catch(e=>console.warn('Activity push failed:',e.message));
  }
@@ -2094,6 +2108,8 @@ async function handleRequest(req,res){
     const newId=randomUUID();
     if(!firstNewId)firstNewId=newId;
     await client.query('INSERT INTO events(id,calendar_id,title,start,"end",start_at,end_at,start_date,end_date,color,notes,category,all_day,is_todo,completed,reminder_enabled,reminder_minutes,is_dday,is_cancelled,location,created_by,updated_by,series_id,recurrence_rule,assignee_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$21,$22,$23::jsonb,$24)',[newId,id,b.title.trim(),range.start,range.end,range.startAt,range.endAt,range.startDate,range.endDate,b.color,b.notes,category,allDay,isTodo,completed,reminderEnabled,reminderMinutes,isDday,isCancelled,location,user.id,seriesId,recurrenceRule,assigneeId]);
+    // Only the first of a new repeating series can already be paid.
+    await saveEventMoney(client,newId,money&&newId!==firstNewId?{...money,settled:false}:money);
     syncEngine.pushLocalEventToExternal(newId,'create',{calendarId:id,eventData:{id:newId,title:b.title.trim(),start:range.start,end:range.end,start_at:range.startAt,end_at:range.endAt,start_date:range.startDate,end_date:range.endDate,all_day:allDay,notes:b.notes,location}}).catch(e=>console.warn('Two-way sync create failed:',e.message));
    }
   });

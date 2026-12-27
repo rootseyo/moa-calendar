@@ -20,7 +20,7 @@ test('startup restores cached calendar preferences after initializing state',()=
   {saved:{moa_cached_calendars:JSON.stringify(calendars)},path:'/',expected:['a','b'],current:'b',color:'sage'},
   {saved:{moa_cached_calendars:JSON.stringify(calendars),moa_calendar_colors:'invalid',moa_selected_calendars:'[]'},path:'/',expected:[],current:'b',color:'sage'},
  ]){
-  const context=vm.createContext({document:{querySelector:()=>null},window:{matchMedia:()=>({addEventListener(){}})},localStorage:{getItem:key=>scenario.saved[key]??null},sessionStorage:{getItem:()=> 'b'},location:{pathname:scenario.path},getSavedWeatherLocation:()=>null,locale:'ko',assigneeCopy});
+  const context=vm.createContext({document:{querySelector:()=>null},window:{matchMedia:()=>({addEventListener(){}})},localStorage:{getItem:key=>scenario.saved[key]??null},sessionStorage:{getItem:()=> 'b'},location:{pathname:scenario.path},getSavedWeatherLocation:()=>null,locale:'ko',assigneeCopy,startUsageClicks(){}});
   vm.runInContext(startup,context);
   assert.deepEqual(Array.from(vm.runInContext('selectedCalendarIds',context)),scenario.expected);
   assert.equal(vm.runInContext('current?.id',context),scenario.current);
@@ -114,10 +114,11 @@ test('event editor allows calendar moves and copies read-only Google events into
  const error={textContent:''},submit={hidden:false},form={elements:fields,reset(){},querySelector:s=>s==='[type=submit]'?submit:error};
  const dialog={style:{},showModal(){},scrollTop:100};
  const controls={'#event-form':form,'#event-dialog':dialog,'#event-calendar-select':fields.calendar_id,'#event-calendar-select-label':{},'#event-sync-status':{},'#copy-event':{},'#event-repeat-options':{},'#event-heading':{},'#delete-event':{},'#event-assignee-label':{},'#event-assignee-retry':{}};
+ let money;
  const google={id:'google',name:'Google',role:'owner',read_only:true};
  const regular={id:'regular',name:'기본',role:'editor',read_only:false};
  const apple={id:'apple',name:'iCloud',role:'owner',read_only:false};
- const context=vm.createContext({$ : s=>controls[s],current:google,calendars:[google,regular,apple],selected:'2026-10-14',esc:s=>String(s),updateEventDateInputs(){},updateRepeatPreview(){},shiftDate:d=>d,mobileCalendar:{matches:true},isAssigneeView:()=>false,loadEventAssignees(){},laneCopy:assigneeCopy.ko});
+ const context=vm.createContext({$ : s=>controls[s],current:google,calendars:[google,regular,apple],selected:'2026-10-14',esc:s=>String(s),updateEventDateInputs(){},updateRepeatPreview(){},shiftDate:d=>d,mobileCalendar:{matches:true},isAssigneeView:()=>false,loadEventAssignees(){},laneCopy:assigneeCopy.ko,moneyField:{set:value=>{money=value;}}});
  vm.runInContext(helpers+editor,context);
  const event={id:'event',calendar_id:'apple',title:'약속',start:'2026-10-14T09:00',end:'2026-10-14T10:00',notes:'보존 메모'};
  context.openEvent(event);
@@ -126,7 +127,10 @@ test('event editor allows calendar moves and copies read-only Google events into
  assert.equal(fields.title.disabled,true);assert.equal(submit.hidden,true);assert.equal(controls['#copy-event'].hidden,false);
  context.openEvent({...event,calendar_id:'google'},null,null,true);
  assert.equal(fields.calendar_id.value,'regular');assert.equal(fields.title.disabled,false);assert.equal(fields.notes.value,'보존 메모');assert.equal(context.editing,null);
- context.openEvent(null);
+ const paid={...event,money:{kind:'income',amount:1000,settled:true}};
+ context.openEvent(paid);assert.equal(money.settled,true);
+ context.openEvent(paid,null,null,true);assert.deepEqual({...money},{kind:'income',amount:1000,settled:false});
+ context.openEvent(null);assert.equal(money,null);
  assert.equal(fields.calendar_id.value,'regular');
  assert.equal(dialog.scrollTop,0);
 });
