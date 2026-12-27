@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Moa Calendar database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

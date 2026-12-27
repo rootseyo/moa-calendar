@@ -52,6 +52,7 @@ yarn-debug.log*
 yarn-error.log*
 *.tar.gz
 *-backup*
+!scripts/systemd/moa-calendar-backup.*
 
 # 6. macOS App Build Output
 macos/build/
