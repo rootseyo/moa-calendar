@@ -1,19 +1,19 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20270102-month-rows-v1';
-import { english, assigneeCopy } from './translations.js?v=20270102-month-rows-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20270102-delete-key-v1';
+import { english, assigneeCopy } from './translations.js?v=20270102-delete-key-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20270102-month-rows-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20270102-delete-key-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20270102-month-rows-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20270102-delete-key-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20270102-month-rows-v1';
-import { createAiConnections } from './ai-connections.js?v=20270102-month-rows-v1';
-import { createMoneyField, moneyCopyFor, moneyState, monthlyMoney, renderMonthlyMoney, settleLabel, signedWon } from './event-money.js?v=20270102-month-rows-v1';
-import { startUsageClicks } from './usage-clicks.js?v=20270102-month-rows-v1';
-import { initMonthScroll } from './month-scroll.js?v=20270102-month-rows-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20270102-delete-key-v1';
+import { createAiConnections } from './ai-connections.js?v=20270102-delete-key-v1';
+import { createMoneyField, moneyCopyFor, moneyState, monthlyMoney, renderMonthlyMoney, settleLabel, signedWon } from './event-money.js?v=20270102-delete-key-v1';
+import { startUsageClicks } from './usage-clicks.js?v=20270102-delete-key-v1';
+import { initMonthScroll } from './month-scroll.js?v=20270102-delete-key-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -3409,11 +3409,14 @@ async function deleteEventById(ev){
  deletingEvent=true;
  if(delBtn)delBtn.disabled=true;
  try{
-  const deletedSeriesFuture=Boolean(ev.series_id&&$('#event-series-scope')?.value==='future');
+  // The scope choice only counts while its dialog is open; a closed dialog keeps the last value.
+  const deletedSeriesFuture=Boolean(ev.series_id&&$('#event-dialog').open&&$('#event-series-scope')?.value==='future');
   await api(`/api/calendars/${targetCalId}/events/${ev.id}`,'DELETE',{version:ev.version,...(deletedSeriesFuture?{series_scope:'future'}:{})});
   if($('#event-dialog').open)$('#event-dialog').close();
   if(selectedEvent?.id===ev.id)selectedEvent=null;
   if(copiedEvent?.id===ev.id)copiedEvent=null;
+  // The reload can take a while; the next deletion must not be ignored meanwhile.
+  deletingEvent=false;
   await loadAllSelectedEvents();
   renderCalendar();
   // Undo re-creates the event (a "this and future" series delete can't be restored as one event, so no undo there)
@@ -3427,11 +3430,11 @@ async function deleteEventById(ev){
    }catch(err){toast(err.message);}
   }}});
  }catch(e){
+  deletingEvent=false;
   const msg=e?.message||tr('일정을 삭제하지 못했습니다.');
   toast(msg);
   if($('#event-dialog').open&&errEl){errEl.textContent=msg;errEl.scrollIntoView({block:'nearest'});}
  }finally{
-  deletingEvent=false;
   if(delBtn)delBtn.disabled=false;
  }
 }

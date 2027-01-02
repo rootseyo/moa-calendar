@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
+import vm from 'node:vm';
 import { PGlite } from '@electric-sql/pglite';
 
 const pg = new PGlite();
@@ -240,4 +241,60 @@ test('macOS WKUIDelegate implements JS confirm/alert/prompt, client surfaces del
   assert.match(html, /locale\.js\?v=20\d{6}-/);
   assert.match(localeJs, /app\.js\?v=20\d{6}-/);
   assert.match(swJs, /moa-static-v2[3-9]/);
+});
+
+test('Delete and Backspace remove the selected or open event, and the series scope only counts while its dialog is open', async () => {
+  const appJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const from = appJs.indexOf('let deletingEvent=false;');
+  const keys = appJs.indexOf("window.addEventListener('keydown'", from);
+  const source = appJs.slice(from, appJs.indexOf('\n});', keys) + 4);
+
+  async function press({ key = 'Delete', tag = 'BODY', open = false, scope = 'single', readonly = false, answer = true, next = null, failure = null }) {
+    const calls = [], asked = [];
+    let onKey;
+    const event = { id: 'e1', calendar_id: 'c1', series_id: 's1', version: 3, title: 'T' };
+    const nodes = {
+      '#event-dialog': { open, close() { this.open = false; } },
+      '#event-series-scope': { value: scope },
+      '#settings-page': { hidden: true },
+    };
+    const context = vm.createContext({
+      $: selector => nodes[selector] || null,
+      document: {
+        addEventListener() {},
+        querySelector: selector => (selector.includes('dialog[open]') || selector === '#event-dialog[open]') && open ? {} : null,
+      },
+      window: { addEventListener: (name, handler) => { onKey = handler; } },
+      calendars: [{ id: 'c1' }], current: { id: 'c1' }, copiedEvent: null,
+      selectedEvent: open ? null : event, editing: open ? event : null,
+      calendarIsReadOnly: () => readonly,
+      translateMessage: text => text, tr: text => text, undoLabel: () => 'undo', toast() {},
+      confirm: message => { asked.push(message); return answer; },
+      api: async (...args) => { calls.push(args); if (failure) throw new Error(failure); },
+      loadAllSelectedEvents: () => (next ? new Promise(() => {}) : Promise.resolve()), renderCalendar() {},
+    });
+    vm.runInContext(source, context);
+    onKey({ key, target: { tagName: tag }, preventDefault() {} });
+    await new Promise(resolve => setImmediate(resolve));
+    if (next) {
+      context.selectedEvent = { ...event, id: next };
+      onKey({ key, target: { tagName: tag }, preventDefault() {} });
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    return { asked: asked.length, sent: calls.map(([path, method, body]) => [path, method, { ...body }]) };
+  }
+
+  const one = [['/api/calendars/c1/events/e1', 'DELETE', { version: 3 }]];
+  const future = [['/api/calendars/c1/events/e1', 'DELETE', { version: 3, series_scope: 'future' }]];
+  for (const key of ['Delete', 'Backspace']) {
+    assert.deepEqual(await press({ key }), { asked: 1, sent: one }, `${key} on a selected event`);
+    assert.deepEqual(await press({ key, open: true }), { asked: 1, sent: one }, `${key} in the open event`);
+  }
+  assert.deepEqual((await press({ open: true, scope: 'future' })).sent, future, 'scope chosen in the open dialog');
+  assert.deepEqual((await press({ scope: 'future' })).sent, one, 'scope left over from a closed dialog');
+  assert.deepEqual((await press({ next: 'e2' })).sent.map(([path]) => path.slice(-2)), ['e1', 'e2'], 'next deletion while the list is still reloading');
+  assert.equal((await press({ next: 'e2', failure: 'x' })).sent.length, 2, 'next deletion after a failed one');
+  assert.deepEqual(await press({ answer: false }), { asked: 1, sent: [] }, 'cancelled');
+  assert.deepEqual(await press({ readonly: true }), { asked: 0, sent: [] }, 'read-only calendar');
+  assert.deepEqual(await press({ tag: 'INPUT' }), { asked: 0, sent: [] }, 'typing in a field');
 });
