@@ -2337,7 +2337,7 @@ body{padding-bottom:calc(30px + env(safe-area-inset-bottom))}
  .workspace .calendar-section{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-top:16px;padding-bottom:12px}
  .workspace .calendar-section>*{flex-shrink:0}
  .workspace #calendar{flex:1 0 auto;display:flex;flex-direction:column;min-height:0}
- .workspace #calendar .month-grid{flex:1;grid-auto-rows:minmax(var(--month-row-min,96px),1fr)}
+ .workspace #calendar .month-grid{flex:1;grid-auto-rows:minmax(var(--month-row-min,96px),auto)}
  .workspace #calendar .day{min-height:0}
  .workspace #calendar .week-grid,.workspace #calendar .day-view-container{flex:1}
  .workspace .calendar-footer{margin-top:8px}

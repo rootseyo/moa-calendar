@@ -1,19 +1,19 @@
 import { createWiki } from './wiki.js?v=20261208-share-links-v1';
-import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20261227-money-v1';
-import { english, assigneeCopy } from './translations.js?v=20261227-money-v1';
+import { locale, translateMessage, languageControl, getTheme, setTheme } from './locale.js?v=20270102-month-rows-v1';
+import { english, assigneeCopy } from './translations.js?v=20270102-month-rows-v1';
 import { bindLaneDrag, lanePeriod, renderAssigneeLanes } from './assignee-lanes.js?v=20261207-assignee-lanes';
-import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20261227-money-v1';
+import { EVENT_COLORS, shiftLocalDateTime, weeklyEventRanges, repeatEventRanges, isValidLocalDateTime, calculateDdayDiff, formatDdayLabel, sortDdayEvents, moveDdayOrder, resolveAdjustedEndDateTime, compareEventsBySortOrder, reorderEventIds, moveEventIdByStep, searchEvents } from './event-utils.js?v=20270102-month-rows-v1';
 import { DEFAULT_TIMEZONE, getSupportedTimeZones, isValidTimeZone, getBrowserTimeZone, resolveTimeZone, todayInTimeZone, zonedLocalToUtc, utcToZonedLocal, formatOffsetLabel, formatTimeZoneOptionLabel, projectEventToTimeZone } from './timezone.js?v=20261208-tz-v1';
 import { getHoliday, getActiveRegion, getRegionName } from './holidays.js?v=20261028-instant-calendar-v1';
 import { formatKoreanLunarDate, getKoreanLunarDate } from './lunar.js?v=20261028-instant-calendar-v1';
 import { WEATHER_PRESET_LOCATIONS, parseOpenMeteoDaily, renderWeatherBadgeHtml, renderHourlyWeatherItemsHtml, getSavedWeatherLocation, saveWeatherLocation, isWeatherEnabled, setWeatherEnabled, getWeatherLocationDisplayName, buildOpenMeteoForecastUrl, buildOpenMeteoGeocodingUrl } from './weather.js?v=20261028-cancel-v1';
-import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20261227-money-v1';
+import { createSandboxCalendar, createSandboxStore } from './sandbox.js?v=20270102-month-rows-v1';
 import { parseQuickAddInput, buildMapUrls } from './quick-add.js?v=20261208-tz-v1';
-import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20261227-money-v1';
-import { createAiConnections } from './ai-connections.js?v=20261227-money-v1';
-import { createMoneyField, moneyCopyFor, moneyState, monthlyMoney, renderMonthlyMoney, settleLabel, signedWon } from './event-money.js?v=20261227-money-v1';
-import { startUsageClicks } from './usage-clicks.js?v=20261227-money-v1';
-import { initMonthScroll } from './month-scroll.js?v=20261227-money-v1';
+import { createLoginDevices, remoteLogoutMessage } from './login-devices.js?v=20270102-month-rows-v1';
+import { createAiConnections } from './ai-connections.js?v=20270102-month-rows-v1';
+import { createMoneyField, moneyCopyFor, moneyState, monthlyMoney, renderMonthlyMoney, settleLabel, signedWon } from './event-money.js?v=20270102-month-rows-v1';
+import { startUsageClicks } from './usage-clicks.js?v=20270102-month-rows-v1';
+import { initMonthScroll } from './month-scroll.js?v=20270102-month-rows-v1';
 import { createBoardAndInboxController } from './board-and-inbox.js?v=20261208-share-links-v1';
 const $ = s=>document.querySelector(s);
 const app=$('#app');
@@ -23,7 +23,7 @@ mobileCalendar.addEventListener('change',()=>{
 });
 // Desktop layout where the calendar column has a fixed height (see style.css, min-width:851px).
 const fillCalendar=window.matchMedia('(min-width:851px)');
-let lastMonthLayoutKey='',monthResizeTimer=0;
+let lastMonthLayoutKey='',monthResizeTimer=0,monthSections=[];
 let deletingCalendarId=null;
 let me={providers:{kakao:true,google:true}}, calendars=[], current, events=[], connection, sessions=[], connected=false, editing=null;
 let sandboxMode=false, sandboxStore=null;
@@ -2447,10 +2447,36 @@ function initializeLunarSettings(){
  }
 }
 
+// The events one day shows when a week has room for `count` rows, and how many are left for "+N".
+function visibleDaySlots(daySlots,count,total){
+ const slots=daySlots.slice(0,count);
+ while(slots.length>0&&!slots[slots.length-1])slots.pop();
+ return {slots,hidden:total-slots.filter(Boolean).length};
+}
+
+// The most events per day that still keep a whole month on screen. Only busy weeks grow, and where that lets
+// more events show, quiet weeks shrink from rowMin to compactMin to make room.
+function fitMonthRows(weeks,{available,visibleCount,rowMin,compactMin=rowMin,row}){
+ const fallback={count:visibleCount,rowMin};
+ if(!row)return fallback;
+ const contentHeight=({keys,events:weekEvents,totals,hasDetail},count)=>Math.max(...allocateWeekSlots(keys,weekEvents,count).map((daySlots,col)=>{
+  const {slots,hidden}=visibleDaySlots(daySlots,count,totals[col]);
+  return row.base+(hasDetail?row.detail:0)+slots.length*row.slot+(hidden>0?row.more:0);
+ }));
+ const shown=weeks.filter(week=>week.inMonth);
+ for(let count=MAX_MONTH_ROWS;count>visibleCount;count--){
+  const heights=shown.map(week=>contentHeight(week,count));
+  for(const min of [rowMin,compactMin]){
+   if(heights.reduce((sum,height)=>sum+Math.max(min,height),0)<=available)return {count,rowMin:min};
+  }
+ }
+ return fallback;
+}
+const monthLayoutKey=layout=>JSON.stringify([layout.weeks,...monthSections.map(weeks=>fitMonthRows(weeks,layout))]);
+
 function renderMonthView(){
  const layout=monthGridLayout();
- lastMonthLayoutKey=`${layout.weeks}:${layout.visibleCount}`;
- const visibleCount=layout.visibleCount;
+ monthSections=[];
  const currentFirst=new Date(month.getFullYear(),month.getMonth(),1);
  const nextMonth=new Date(month.getFullYear(),month.getMonth()+1,1);
  const todayKeyStr=todayKey();
@@ -2466,7 +2492,7 @@ function renderMonthView(){
    return {d,key,isPad,items:isPad?[]:dayEvents(key),holiday:isPad?null:getHoliday(key)};
   });
 
-  const weekAllocations=[],weekHasDetail=[];
+  const weeks=[],weekHasDetail=[];
   for(let w=0;w<weekCount;w++){
    const weekDays=days.slice(w*7,w*7+7);
    weekHasDetail.push(weekDays.some(day=>!day.isPad&&(day.holiday||renderLunarLabel(day.key,'month'))));
@@ -2478,11 +2504,17 @@ function renderMonthView(){
     const {startKey,endKey}=getEventRange(e);
     return startKey<=rangeEnd&&endKey>=rangeStart;
    }):[];
-   weekAllocations.push(allocateWeekSlots(weekKeys,weekEvents,visibleCount));
+   weeks.push({
+    keys:weekKeys,events:weekEvents,totals:weekDays.map(day=>day.items.length),hasDetail:weekHasDetail[w],
+    inMonth:activeDays.some(({d})=>d.getMonth()===targetMonth.getMonth()),
+   });
   }
+  monthSections.push(weeks);
+  const {count:visibleCount,rowMin}=fitMonthRows(weeks,layout);
+  const weekAllocations=weeks.map(week=>allocateWeekSlots(week.keys,week.events,visibleCount));
 
   const styleParts=[];
-  if(layout.rowMin)styleParts.push(`--month-row-min:${layout.rowMin}px`);
+  if(rowMin)styleParts.push(`--month-row-min:${rowMin}px`);
   if(layout.extended)styleParts.push(`flex:${weekCount} 0 auto`);
   const styleAttr=styleParts.length?` style="${styleParts.join(';')}"`:'';
 
@@ -2497,14 +2529,7 @@ function renderMonthView(){
    const weekIndex=Math.floor(i/7);
    const daySlots=weekAllocations[weekIndex][col]||[];
 
-   let trimmed=[...daySlots];
-   while(trimmed.length>0&&!trimmed[trimmed.length-1])trimmed.pop();
-
-   let visibleSlots=trimmed.slice(0,visibleCount);
-   while(visibleSlots.length>0&&!visibleSlots[visibleSlots.length-1])visibleSlots.pop();
-
-   const renderedEvents=visibleSlots.filter(Boolean);
-   const hiddenCount=items.length-renderedEvents.length;
+   const {slots:visibleSlots,hidden:hiddenCount}=visibleDaySlots(daySlots,visibleCount,items.length);
    const holidayClass=holiday?'is-holiday':d.getDay()===6?'is-saturday':'';
    const isTargetMonth=d.getMonth()===targetMonth.getMonth()&&d.getFullYear()===targetMonth.getFullYear();
    const isOutside=!isTargetMonth;
@@ -2539,6 +2564,7 @@ function renderMonthView(){
  const weekdaysHtml=`<div class="weekdays">${dayNames.map(d=>`<span>${d}</span>`).join('')}</div>`;
  if(!layout.extended){
   $('#calendar').innerHTML=`${weekdaysHtml}${renderGridSection(month,layout.weeks)}`;
+  lastMonthLayoutKey=monthLayoutKey(layout);
   return;
  }
 
@@ -2547,6 +2573,7 @@ function renderMonthView(){
  const nextMonthLabel=nextMonth.toLocaleDateString(locale,{month:'long'});
  const dividerHtml=`<div class="month-divider" role="heading" aria-level="3"><span class="month-divider-label">${esc(nextMonthLabel)}</span></div>`;
  $('#calendar').innerHTML=`${weekdaysHtml}${renderGridSection(month,currentWeeks,{padAfter:nextMonth,extraClass:'is-current-month'})}${dividerHtml}${renderGridSection(nextMonth,nextWeeks,{inNextMonth:true,padBefore:nextMonth,extraClass:'is-next-month'})}`;
+ lastMonthLayoutKey=monthLayoutKey(layout);
 }
 
 function isAssigneeView(){
@@ -2623,36 +2650,45 @@ window.addEventListener('resize',()=>{
  clearTimeout(monthResizeTimer);
  monthResizeTimer=setTimeout(()=>{
   if(!current||viewMode!=='month'||!$('#calendar')||$('#calendar').closest('[hidden]'))return;
-  const l=monthGridLayout();
-  if(`${l.weeks}:${l.visibleCount}`!==lastMonthLayoutKey){renderMonthView();attachEventInteractions();}
+  if(monthLayoutKey(monthGridLayout())!==lastMonthLayoutKey){renderMonthView();attachEventInteractions();}
  },150);
 });
 
-// Desktop month grid runs through the following month. Rows stretch to fill the calendar column on
-// tall screens and keep a readable minimum height (the column scrolls) on shorter ones.
+// Heights in the month grid, as laid out by style.css: an empty cell, each event, the "+N" button, and the
+// holiday line that phones put under the date.
+const MONTH_ROWS={
+ desktop:{rowMin:100,compactMin:72,visibleCount:2,row:{base:41,slot:24,more:21,detail:0}},
+ tablet:{rowMin:105,visibleCount:3,row:{base:41,slot:24,more:21,detail:0}},
+ phone:{rowMin:64,visibleCount:2,row:{base:32,slot:20,more:24,detail:14}},
+};
+const MAX_MONTH_ROWS=12;
+
+// Desktop month grid runs through the following month. Each month may use the height of the calendar column;
+// rows keep a readable minimum height, so the column scrolls on to the next month.
+// available: the height the weeks of one month can take without scrolling. visibleCount: shown however small the screen.
 function monthGridLayout(){
+ const cal=$('#calendar'),desktop=fillCalendar.matches;
+ const sizes=desktop?MONTH_ROWS.desktop:mobileCalendar.matches?MONTH_ROWS.phone:MONTH_ROWS.tablet;
+ const weekdaysH=cal?.querySelector('.weekdays')?.getBoundingClientRect().height||(desktop?39:30);
+ const section=document.querySelector('.calendar-section');
+ if(!desktop||!section||!cal){
+  const fallback={weeks:6,currentWeeks:6,nextWeeks:0,extended:false,...sizes,available:0};
+  if(desktop||!cal)return {...fallback,row:null};
+  // The layout height, unlike innerHeight, does not change while the browser's address bar slides away.
+  const covered=['.mobile-bottom-nav','.site-footer'].reduce((sum,selector)=>{
+   const bar=document.querySelector(selector);
+   return sum+(bar&&getComputedStyle(bar).position==='fixed'?bar.getBoundingClientRect().height:0);
+  },0);
+  const top=cal.getBoundingClientRect().top+window.scrollY;
+  return {...fallback,available:document.documentElement.clientHeight-covered-top-weekdaysH};
+ }
  const first=new Date(month.getFullYear(),month.getMonth(),1);
  const nextFirst=new Date(month.getFullYear(),month.getMonth()+1,1);
  const daysIn=offset=>new Date(month.getFullYear(),month.getMonth()+offset+1,0).getDate();
  const currentWeeks=Math.ceil((first.getDay()+daysIn(0))/7);
  const nextWeeks=Math.ceil((nextFirst.getDay()+daysIn(1))/7);
- const extendedWeeks=currentWeeks+nextWeeks;
- const fallback={weeks:6,currentWeeks:6,nextWeeks:0,extended:false,visibleCount:mobileCalendar.matches?2:3,rowMin:null};
- if(!fillCalendar.matches)return fallback;
- const section=document.querySelector('.calendar-section'),cal=$('#calendar');
- if(!section||!cal)return fallback;
- const secRect=section.getBoundingClientRect();
- const calTop=cal.getBoundingClientRect().top+section.scrollTop;
- const footer=section.querySelector('.calendar-footer');
- const footerH=footer?footer.getBoundingClientRect().height+8:0;
- const padBottom=parseFloat(getComputedStyle(section).paddingBottom)||0;
- const dividerH=40;
- const available=secRect.top+section.clientHeight-calTop-footerH-padBottom-40-dividerH;
- const minRow=100;
- const weeks=extendedWeeks,extended=true;
- const rowH=Math.max(minRow,available/weeks);
- const visibleCount=Math.min(8,Math.max(2,Math.floor((rowH-46)/24)));
- return {weeks,currentWeeks,nextWeeks,extended,visibleCount,rowMin:minRow};
+ const calTop=cal.getBoundingClientRect().top-section.getBoundingClientRect().top+section.scrollTop;
+ return {weeks:currentWeeks+nextWeeks,currentWeeks,nextWeeks,extended:true,...sizes,available:section.clientHeight-calTop-weekdaysH};
 }
 
 function renderWeekView(){

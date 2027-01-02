@@ -259,7 +259,7 @@ test('overlapping multi-day events maintain consistent horizontal slot alignment
 
 test('extended month view breaks onto a new row with a next-month divider, including Saturday-to-Sunday transitions',()=>{
  const helpers=source.slice(source.indexOf('function dayEvents('),source.indexOf('const dateLabel='));
- const renderMonth=source.slice(source.indexOf('function renderMonthView('),source.indexOf('function isAssigneeView('));
+ const renderMonth=source.slice(source.indexOf('function visibleDaySlots('),source.indexOf('function isAssigneeView('));
  const pillFunc=source.slice(source.indexOf('function renderEventPill('),source.indexOf('function renderDayEventCard('));
  const makeContext=({year,monthIndex,extended=true,events=[]})=>{
   const calEl={innerHTML:''};
@@ -344,4 +344,37 @@ test('existing events open as a summary and new or copied events open the form',
  assert.match(styleCss,/#event-dialog\[data-mode=view\] #event-form>:not\(\.dialog-heading\)\{display:none\}/);
  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
  assert.ok(html.indexOf('id="event-view"')<html.indexOf('id="event-collab-section"'));
+});
+
+test('the month grid shows as many events as the screen height allows',()=>{
+ const helpers=source.slice(source.indexOf('function getEventRange('),source.indexOf('const dateLabel=d=>'));
+ const fitting=source.slice(source.indexOf('function visibleDaySlots('),source.indexOf('function renderMonthView('));
+ const sizes=source.slice(source.indexOf('const MONTH_ROWS='),source.indexOf('// Desktop month grid runs'));
+ const context=vm.createContext({compareEventsBySortOrder:()=>0,shiftDate:(key,days)=>new Date(Date.parse(key)+days*864e5).toISOString().slice(0,10),monthSections:[]});
+ vm.runInContext(helpers+sizes+fitting+';this.sizes=MONTH_ROWS;this.fit=fitMonthRows;',context);
+ // Five January 2027 weeks; `busy` maps a date to its number of events.
+ const month=busy=>Array.from({length:5},(_,w)=>{
+  const keys=Array.from({length:7},(_,d)=>new Date(Date.UTC(2027,0,3+w*7+d)).toISOString().slice(0,10));
+  const events=keys.flatMap(key=>Array.from({length:busy[key]||0},(_,i)=>({id:key+i,start:key+'T09:00',end:key+'T10:00'})));
+  return {keys,events,totals:keys.map(key=>busy[key]||0),hasDetail:false,inMonth:true};
+ });
+ const fit=(weeks,size,available)=>{const {count,rowMin}=context.fit(weeks,{...context.sizes[size],available});return [count,rowMin];};
+ const oneBusyDay=month({'2027-01-13':9});
+ // 41 for the date, 24 per event, 21 for "+N"; the other weeks keep 100 each.
+ assert.deepEqual(fit(oneBusyDay,'desktop',400+41+9*24),[12,100],'everything fits');
+ assert.deepEqual(fit(oneBusyDay,'desktop',4*72+41+9*24),[12,72],'everything fits once quiet weeks shrink');
+ // Quiet weeks shrink only when that shows more.
+ assert.deepEqual(fit(oneBusyDay,'desktop',4*72+41+5*24+21),[5,72]);
+ assert.deepEqual(fit(oneBusyDay,'desktop',300),[2,100],'a short screen keeps the old count');
+ assert.deepEqual(fit(oneBusyDay,'phone',4*64+32+4*20+24),[4,64]);
+ assert.deepEqual(fit(oneBusyDay,'phone',0),[2,64]);
+ // A week that belongs wholly to another month may fall below the screen.
+ const trailing=month({'2027-01-13':4});trailing[4].inMonth=false;
+ assert.deepEqual(fit(trailing,'phone',3*64+32+4*20),[12,64]);
+ // The phone holiday line takes room too.
+ const holiday=month({'2027-01-13':4});holiday[1].hasDetail=true;
+ assert.deepEqual(fit(holiday,'phone',4*64+32+14+4*20),[12,64]);
+ assert.notEqual(fit(holiday,'phone',4*64+32+4*20)[0],12);
+ const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
+ assert.match(css,/grid-auto-rows:minmax\(var\(--month-row-min,96px\),auto\)/,'weeks may differ in height');
 });
